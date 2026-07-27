@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SaltoPhone" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#FF07060F</item>
+        <item name="android:statusBarColor">#FF07060F</item>
+        <item name="android:navigationBarColor">#FF07060F</item>
+        <item name="colorAccent">#FF22E7FF</item>
+    </style>
+</resources>

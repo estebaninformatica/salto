@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The phone talks to the TV over a plain WebSocket on the local network. There is no certificate
+  authority in a living room: both apps are on the same Wi-Fi, paired with a code shown on screen,
+  and nothing leaves the LAN. Android blocks cleartext by default from API 28 on, so it has to be
+  allowed explicitly or the link never opens.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

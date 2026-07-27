@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 320x180 banner for the Android TV launcher. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:endColor="#FF1B0B3A"
+                android:startColor="#FF3A0B5E"
+                android:type="linear" />
+        </shape>
+    </item>
+    <item
+        android:bottom="18dp"
+        android:left="18dp"
+        android:right="18dp"
+        android:top="18dp">
+        <shape android:shape="rectangle">
+            <stroke
+                android:width="2dp"
+                android:color="#FF22E7FF" />
+            <corners android:radius="6dp" />
+        </shape>
+    </item>
+    <item
+        android:gravity="center"
+        android:width="200dp"
+        android:height="60dp">
+        <vector
+            android:width="200dp"
+            android:height="60dp"
+            android:viewportWidth="200"
+            android:viewportHeight="60">
+            <!-- running stick figure -->
+            <path
+                android:fillColor="#FF22E7FF"
+                android:pathData="M28,12 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+            <path
+                android:strokeColor="#FF22E7FF"
+                android:strokeWidth="5"
+                android:strokeLineCap="round"
+                android:pathData="M28,20 L28,36 M28,24 L14,18 M28,24 L44,16 M28,36 L18,52 M28,36 L42,50" />
+            <!-- bar being jumped over -->
+            <path
+                android:strokeColor="#FFFF2E88"
+                android:strokeWidth="5"
+                android:strokeLineCap="round"
+                android:pathData="M58,52 L96,52" />
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:pathData="M112,16 L120,16 L120,30 L134,30 L134,38 L120,38 L120,50 L112,50 L112,38 L98,38 L98,30 L112,30 Z" />
+            <path
+                android:strokeColor="#FFFFE24A"
+                android:strokeWidth="4"
+                android:strokeLineCap="round"
+                android:pathData="M148,44 L160,26 L172,44 M152,34 L168,34" />
+        </vector>
+    </item>
+</layer-list>
