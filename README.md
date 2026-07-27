@@ -35,13 +35,19 @@ ver cómo es y para probar la instalación).
 
 ## Instalar
 
-Bajate los APK de la pestaña **[Releases](../../releases/latest)** (`salto-tv.apk` y
-`salto-celular.apk`) e instalalos:
+Los APK están en la carpeta **[`apks/`](apks/)** de este repo (y también en
+[Releases](../../releases/latest)):
+
+- **Celular** → [salto-celular.apk](https://github.com/estebaninformatica/salto/raw/main/apks/salto-celular.apk)
+- **Android TV** → [salto-tv.apk](https://github.com/estebaninformatica/salto/raw/main/apks/salto-tv.apk)
+
+Desde el celular alcanza con abrir el link y tocar el archivo descargado. Para la tele, lo más
+cómodo es mandárselo por `adb`:
 
 ```bash
 adb connect <ip-de-la-tele>:5555      # o conectá la tele por USB
-adb install -r salto-tv.apk
-adb install -r salto-celular.apk      # este va en el celular
+adb install -r apks/salto-tv.apk
+adb install -r apks/salto-celular.apk # este va en el celular
 ```
 
 En la tele también podés pasar el APK con un pendrive y abrirlo con cualquier explorador de
