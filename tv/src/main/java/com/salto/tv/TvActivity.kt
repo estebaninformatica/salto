@@ -37,24 +37,16 @@ class TvActivity : Activity() {
 
     private lateinit var view: GameView
     private lateinit var sfx: Sfx
-    private var server: GameServer? = null
-    private var web: BrowserServer? = null
-
     /**
      * Moves for the browser client are detected here: that page only sends landmarks, so the same
      * engine the native app runs on the phone runs on this side for it.
      */
     private val webGestures = GestureEngine()
-    private var nsd: NsdManager? = null
-    private var registration: NsdManager.RegistrationListener? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val jpegWorker = Executors.newSingleThreadExecutor()
     private val decoding = AtomicBoolean(false)
 
-    private val code = PairingCode.generate()
-    private var port = Wire.DEFAULT_PORT
-    private var webPort = Wire.WEB_PORT
 
     /** Arcade plus every routine shipped in assets — the seam for the YouTube workouts. */
     private val modes = ArrayList<ObstacleSource>()
@@ -82,7 +74,7 @@ class TvActivity : Activity() {
         setContentView(view)
         view.requestFocus()
 
-        view.pairingCode = code
+        view.pairingCode = NetLink.code
         view.engine.highScore = prefs().getInt(KEY_HIGH_SCORE, 0)
         view.onSound = { sfx.play(it) }
         view.onFeedback = { sendToPhone(it) }
@@ -96,48 +88,23 @@ class TvActivity : Activity() {
         modes.add(ProceduralSource(seed = System.currentTimeMillis()))
         loadRoutines().forEach { modes.add(CueTrackSource(it)) }
 
-        startServer()
+        NetLink.listen { event -> onLink(event) }
+        NetLink.start(this)
         main.post(statePush)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         main.removeCallbacks(statePush)
-        unregisterService()
-        server?.shutdown()
-        web?.shutdown()
+        NetLink.listen(null)
+        // Only tear the servers down when the app is really going away: on a plain recreate they
+        // must keep their ports, or the address on screen stops matching the one that is listening.
+        if (isFinishing) NetLink.stop()
         jpegWorker.shutdownNow()
         sfx.release()
     }
 
     // ---------------------------------------------------------------- networking
-
-    private fun startServer() {
-        port = GameServer.freePort(Wire.DEFAULT_PORT)
-        view.address = "${localAddress() ?: "sin red"}:$port"
-
-        val name = Build.MODEL ?: "Android TV"
-        val created = GameServer(port, code, name) { event -> onLink(event) }
-        server = created
-        try {
-            created.start()
-        } catch (e: Exception) {
-            Log.e(TAG, "could not start the native server", e)
-        }
-
-        webPort = GameServer.freePort(Wire.WEB_PORT)
-        try {
-            web = BrowserServer(webPort, assets, code, name) { event -> onLink(event) }
-                .also { it.start(NanoHttpTimeoutMs, false) }
-            Log.i(TAG, "browser client on https://${localAddress()}:$webPort")
-        } catch (e: Exception) {
-            // The native app still works without it.
-            Log.e(TAG, "could not start the browser server", e)
-            web = null
-        }
-        view.webUrl = localAddress()?.let { "https://$it:$webPort/?c=$code" } ?: ""
-        registerService()
-    }
 
     /** Both links — native app and browser — arrive here. */
     private fun onLink(event: LinkEvent) {
@@ -169,10 +136,7 @@ class TvActivity : Activity() {
         }
     }
 
-    private fun sendToPhone(msg: Msg) {
-        server?.send(msg)
-        web?.send(msg)
-    }
+    private fun sendToPhone(msg: Msg) = NetLink.send(msg)
 
     /** Decode the phone's preview off the UI thread, dropping frames if we fall behind. */
     private fun decodeCameraFrame(jpeg: ByteArray) {
@@ -189,6 +153,7 @@ class TvActivity : Activity() {
     }
 
     private fun pushState() {
+        publishNetworkStatus()
         val engine = view.engine
         sendToPhone(
             StateMsg(
@@ -203,74 +168,20 @@ class TvActivity : Activity() {
         )
     }
 
-    /** Advertise on the LAN so the phone can find the TV without typing an address. */
-    private fun registerService() {
-        try {
-            val manager = getSystemService(Context.NSD_SERVICE) as NsdManager
-            // Held in a local on purpose: inside `apply`, `port` would resolve to
-            // NsdServiceInfo.getPort() (still 0) instead of this activity's port.
-            val servicePort = port
-            val info = NsdServiceInfo().apply {
-                serviceName = "Salto $code"
-                serviceType = "${Wire.SERVICE_TYPE}."
-                setPort(servicePort)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    setAttribute(Wire.ATTR_CODE, code)
-                    setAttribute(Wire.ATTR_NAME, Build.MODEL ?: "Android TV")
-                    setAttribute(Wire.ATTR_PROTOCOL, Wire.PROTOCOL.toString())
-                }
+    /** What the pairing screen shows about the network, refreshed as the self-test lands. */
+    private fun publishNetworkStatus() {
+        NetLink.refreshStatus()
+        val status = NetLink.status
+        view.qrTarget = NetLink.httpUrl()
+        view.address = status.addresses.joinToString("  ·  ").ifEmpty { "" }
+        view.statusNote = buildString {
+            append(if (status.http.listening) "servidor OK" else "abriendo el servidor…")
+            if (status.http.moved || status.web.moved || status.ws.moved) {
+                append(" · puertos ${status.ws.bound}/${status.web.bound}/${status.http.bound}")
             }
-            val listener = object : NsdManager.RegistrationListener {
-                override fun onServiceRegistered(info: NsdServiceInfo) {
-                    Log.i(TAG, "mDNS up: ${info.serviceName}")
-                }
-
-                override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
-                    Log.w(TAG, "mDNS registration failed: $errorCode")
-                }
-
-                override fun onServiceUnregistered(info: NsdServiceInfo) = Unit
-                override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) = Unit
-            }
-            manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
-            nsd = manager
-            registration = listener
-        } catch (e: Exception) {
-            // Not fatal: the phone can still connect by typing the address shown on screen.
-            Log.w(TAG, "no mDNS available", e)
+            if (status.lastAskFrom != null) append(" · te busca ${status.lastAskFrom}")
+            if (status.gatewayVisited) append(" · el celular abrió la página")
         }
-    }
-
-    private fun unregisterService() {
-        try {
-            registration?.let { nsd?.unregisterService(it) }
-        } catch (e: Exception) {
-            Log.w(TAG, "unregister", e)
-        }
-        registration = null
-    }
-
-    private fun localAddress(): String? {
-        // Wi-Fi first (that is the network the phone is on), then any site-local IPv4.
-        try {
-            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            @Suppress("DEPRECATION")
-            val ip = wifi?.connectionInfo?.ipAddress ?: 0
-            if (ip != 0) {
-                return "%d.%d.%d.%d".format(ip and 0xFF, ip shr 8 and 0xFF, ip shr 16 and 0xFF, ip shr 24 and 0xFF)
-            }
-        } catch (_: Exception) {
-        }
-        try {
-            for (nif in NetworkInterface.getNetworkInterfaces()) {
-                if (!nif.isUp || nif.isLoopback) continue
-                for (address in nif.inetAddresses) {
-                    if (address is Inet4Address && !address.isLoopbackAddress) return address.hostAddress
-                }
-            }
-        } catch (_: Exception) {
-        }
-        return null
     }
 
     // ---------------------------------------------------------------- routines

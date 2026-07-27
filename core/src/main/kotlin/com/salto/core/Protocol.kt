@@ -19,6 +19,21 @@ object Wire {
 
     /** HTTPS + WSS port for the browser client the TV hosts itself. */
     const val WEB_PORT = 8443
+
+    /**
+     * Plain HTTP door the QR points at. It carries no camera, so it needs no certificate and no
+     * warning: if this page opens, the phone can reach the TV and the network is not the problem.
+     */
+    const val HTTP_PORT = 8080
+
+    /**
+     * The phone shouts here and every Salto TV on the segment answers with its address. Broadcast
+     * beats mDNS on home routers, which often filter multicast — and it is what the phone uses when
+     * discovery by name finds nothing.
+     */
+    const val DISCOVERY_PORT = 45457
+    const val DISCOVERY_ASK = "salto?"
+    const val DISCOVERY_REPLY = "salto!"
     const val SERVICE_TYPE = "_saltotv._tcp"
     const val ATTR_CODE = "code"
     const val ATTR_NAME = "name"

@@ -16,10 +16,12 @@ No hay servidor ni nube: los dos aparatos hablan directo por tu Wi-Fi.
 
 ## Cómo se juega
 
-1. Abrí **Salto TV** en la tele. Muestra un QR, un código de 4 caracteres y su dirección.
-2. **Con el navegador:** apuntá la cámara del celular al QR y abrí el link. La primera vez Chrome
-   avisa *«Tu conexión no es privada»* — es esta tele, tocá «Avanzado → Continuar» (abajo se explica
-   por qué). Después dale permiso a la cámara y ya estás jugando.
+1. Abrí **Salto TV** en la tele. Muestra un QR, la dirección escrita (`http://…:8080`), un código de
+   4 caracteres y el estado del servidor.
+2. **Con el navegador:** apuntá la cámara del celular al QR (o escribí esa dirección a mano). Se abre
+   una página que dice **«La tele te escucha ✓»** — si la ves, la red está bien. Tocá **EMPEZAR A
+   JUGAR**: ahí sí Chrome avisa *«Tu conexión no es privada»*, tocá **Avanzado → Continuar** y dale
+   permiso a la cámara.
    **Con la app:** abrí «Salto», escribí el código y tocá CONECTAR.
 3. Apoyá el celular parado, apuntándote, y **alejate 2 o 3 metros** para que te vea de la cabeza a
    los pies. La tele dice «Te estoy viendo» cuando el cuerpo está enganchado.
@@ -102,6 +104,26 @@ Decisiones que importan:
 - **El tráfico es liviano**: ~10 kB/s de puntos del cuerpo (medido en un test), más el video del
   recuadro, que va aparte como JPEG chico (220 px de lado, ~7 por segundo) y se puede tirar sin que
   el juego se entere.
+
+## Si el celular no encuentra la tele
+
+La tele abre cuatro puertas y muestra en pantalla cuál agarró cada una:
+
+| Puerta | Para qué |
+|---|---|
+| `http://<tele>:8080` | La página de entrada, sin candado. **Es la prueba de fuego**: si abre, la red está bien |
+| `https://<tele>:8443` | El cliente con cámara (necesita candado para que el navegador la preste) |
+| `ws://<tele>:8787` | La app nativa |
+| UDP 45457 | Para que el celular la encuentre sin que escribas nada |
+
+Los puertos **se corren si están ocupados** — los aparatos con Chromecast adentro ya usan el 8443
+para Cast — y por eso el número real viaja en el QR, en la respuesta del descubrimiento y en la
+pantalla. Si la dirección de la tele no abre en el navegador del celular, el problema es la red
+(redes separadas para invitados, aislamiento entre clientes del Wi-Fi, o el celular en datos móviles
+en vez de Wi-Fi), no la app.
+
+El descubrimiento va por **broadcast UDP** además de mDNS, porque muchos routers hogareños filtran
+multicast y entonces mDNS solo no encuentra nada.
 
 ## Por qué el navegador avisa «la conexión no es privada»
 

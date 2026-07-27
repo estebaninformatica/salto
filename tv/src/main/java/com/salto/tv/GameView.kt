@@ -50,13 +50,21 @@ class GameView(context: Context) : View(context) {
     var pairingCode: String = "----"
     var address: String = ""
 
-    /** `https://<tele>:8443/?c=CODE` — what the QR on the pairing screen points at. */
-    var webUrl: String = ""
+    /**
+     * `http://<tele>:8080/` — what the QR points at. Plain HTTP on purpose: reaching that page
+     * proves the phone can see the TV, and the page itself explains the certificate warning that
+     * comes next instead of dropping the player straight onto a red screen.
+     */
+    var qrTarget: String = ""
         set(value) {
+            if (field == value) return
             field = value
-            qrCache = null
             invalidate()
         }
+
+    /** One line about the servers, so a network problem is visible on the TV instead of guessed. */
+    var statusNote: String = ""
+
     var connectedDevice: String? = null
         private set
     var demoMode: Boolean = false
@@ -932,7 +940,7 @@ class GameView(context: Context) : View(context) {
         textPaint.color = 0xFF7CFF4A.toInt()
         canvas.drawText("ESCANEÁ Y JUGÁ", cx, height * 0.26f, textPaint)
 
-        val qr = qrBitmap(webUrl)
+        val qr = qrBitmap(qrTarget)
         if (qr == null) {
             textPaint.textSize = 32f * unit
             textPaint.color = 0xFFFF9B9B.toInt()
@@ -957,12 +965,16 @@ class GameView(context: Context) : View(context) {
 
         textPaint.textSize = 30f * unit
         textPaint.color = 0xDDFFFFFF.toInt()
-        canvas.drawText("con la cámara del celular · no instalás nada", cx, top + side + 52f * unit, textPaint)
+        canvas.drawText("con la cámara del celular · no instalás nada", cx, top + side + 50f * unit, textPaint)
 
-        textPaint.textSize = 24f * unit
+        // The same address in plain text: a QR that will not focus should never be a dead end.
+        textPaint.textSize = 34f * unit
+        textPaint.color = 0xFF22E7FF.toInt()
+        canvas.drawText(qrTarget.removeSuffix("/"), cx, top + side + 96f * unit, textPaint)
+
+        textPaint.textSize = 23f * unit
         textPaint.color = 0x88FFFFFF.toInt()
-        canvas.drawText("La primera vez el celular avisa «la conexión no es privada»:", cx, top + side + 92f * unit, textPaint)
-        canvas.drawText("es esta tele. Tocá «Avanzado» y seguí.", cx, top + side + 122f * unit, textPaint)
+        canvas.drawText("o escribí esa dirección en el navegador del celular", cx, top + side + 128f * unit, textPaint)
     }
 
     /** The installed-app path: type the code. */
@@ -996,7 +1008,7 @@ class GameView(context: Context) : View(context) {
             x += boxW + gap
         }
 
-        textPaint.textSize = 28f * unit
+        textPaint.textSize = 26f * unit
         textPaint.color = 0x99FFFFFF.toInt()
         canvas.drawText(
             if (address.isEmpty()) "Conectá la tele y el celular al mismo Wi-Fi" else "Esta tele: $address",
@@ -1005,8 +1017,14 @@ class GameView(context: Context) : View(context) {
 
         textPaint.textSize = 26f * unit
         textPaint.color = 0x88FFFFFF.toInt()
-        canvas.drawText("Necesitás 2 o 3 metros libres delante del celular,", cx, height * 0.71f, textPaint)
-        canvas.drawText("apoyado de forma que te vea entero", cx, height * 0.745f, textPaint)
+        canvas.drawText("Necesitás 2 o 3 metros libres delante del celular,", cx, height * 0.68f, textPaint)
+        canvas.drawText("apoyado de forma que te vea entero", cx, height * 0.715f, textPaint)
+
+        if (statusNote.isNotEmpty()) {
+            textPaint.textSize = 24f * unit
+            textPaint.color = 0x997CFF4A.toInt()
+            canvas.drawText(statusNote, cx, height * 0.79f, textPaint)
+        }
     }
 
     private fun drawReady(canvas: Canvas, now: Long) {

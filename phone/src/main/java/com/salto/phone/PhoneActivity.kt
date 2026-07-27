@@ -41,6 +41,7 @@ class PhoneActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var client: TvClient
     private lateinit var finder: TvFinder
+    private val lan = LanDiscovery()
     private var tracker: PoseTracker? = null
 
     private val gestures = GestureEngine()
@@ -141,6 +142,7 @@ class PhoneActivity : AppCompatActivity() {
         simRunning = false
         main.removeCallbacksAndMessages(null)
         finder.stop()
+        lan.stop()
         client.close("me fui")
         tracker?.release()
     }
@@ -238,7 +240,10 @@ class PhoneActivity : AppCompatActivity() {
             return
         }
         status("Buscando la tele con el código $code…", 0xFFFFE24A.toInt())
+        // Two ways at once: mDNS is tidy, the UDP shout is what gets through routers that filter
+        // multicast. Whichever answers first wins.
         finder.start { found -> runOnUiThread { onTvFound(found) } }
+        lan.search { found -> runOnUiThread { onLanFound(found) } }
         main.postDelayed({
             if (!client.isPaired && pendingCode != null) {
                 status("No la encuentro sola: probá «Conectar por dirección»", 0xFFFFB020.toInt())
@@ -265,6 +270,10 @@ class PhoneActivity : AppCompatActivity() {
         userStopped = false
         reconnectAttempts = 0
         client.connect(host, port, code)
+    }
+
+    private fun onLanFound(found: LanDiscovery.Found) {
+        onTvFound(TvFinder.Found(found.host, found.wsPort, found.code, found.name))
     }
 
     private fun onTvFound(found: TvFinder.Found) {
@@ -323,6 +332,7 @@ class PhoneActivity : AppCompatActivity() {
             client.connect(known.host, known.port, code)
         } else {
             finder.start { found -> runOnUiThread { onTvFound(found) } }
+            lan.search { found -> runOnUiThread { onLanFound(found) } }
         }
     }
 
