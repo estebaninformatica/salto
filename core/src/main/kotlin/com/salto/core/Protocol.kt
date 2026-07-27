@@ -16,6 +16,9 @@ import kotlinx.serialization.json.JsonClassDiscriminator
 object Wire {
     const val PROTOCOL = 3
     const val DEFAULT_PORT = 8787
+
+    /** HTTPS + WSS port for the browser client the TV hosts itself. */
+    const val WEB_PORT = 8443
     const val SERVICE_TYPE = "_saltotv._tcp"
     const val ATTR_CODE = "code"
     const val ATTR_NAME = "name"

@@ -3,6 +3,7 @@ package com.salto.tv
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -48,6 +49,14 @@ class GameView(context: Context) : View(context) {
     // ---------------------------------------------------------------- state fed from outside
     var pairingCode: String = "----"
     var address: String = ""
+
+    /** `https://<tele>:8443/?c=CODE` — what the QR on the pairing screen points at. */
+    var webUrl: String = ""
+        set(value) {
+            field = value
+            qrCache = null
+            invalidate()
+        }
     var connectedDevice: String? = null
         private set
     var demoMode: Boolean = false
@@ -97,6 +106,8 @@ class GameView(context: Context) : View(context) {
     private var countdownEndsAt = 0L
     private var lastCountdownShown = -1
     private var lastFrameMs = 0L
+    private var qrCache: Bitmap? = null
+    private var qrCacheFor: String = ""
 
     // ---------------------------------------------------------------- geometry
     private var horizonY = 0f
@@ -605,7 +616,8 @@ class GameView(context: Context) : View(context) {
             val a = ((depth - 0.42f) / 0.35f).coerceIn(0f, 1f)
             textPaint.textSize = (52f + 46f * a) * unit
             textPaint.color = withAlpha(base, (a * 255).toInt())
-            val callY = min(pos[1] - 150f * unit * s - 30f * unit, height * 0.44f)
+            // Kept in its own band: above the body, below where the PERFECTO/TE DIO verdict lands.
+            val callY = (pos[1] - 150f * unit * s - 30f * unit).coerceIn(height * 0.36f, height * 0.44f)
             canvas.drawText(kind.call, pos[0], callY, textPaint)
         }
     }
@@ -857,59 +869,144 @@ class GameView(context: Context) : View(context) {
         canvas.drawRoundRect(rect, 26f * unit, 26f * unit, stroke)
     }
 
+    /**
+     * The QR is rendered once into a bitmap of exactly one pixel per module and then blown up with
+     * filtering off, so the squares stay hard-edged at any TV size and a phone camera locks on fast.
+     */
+    private fun qrBitmap(content: String): Bitmap? {
+        if (content.isEmpty()) return null
+        qrCache?.let { if (qrCacheFor == content && !it.isRecycled) return it }
+        val bitmap = try {
+            val hints = mapOf(
+                com.google.zxing.EncodeHintType.MARGIN to 1,
+                com.google.zxing.EncodeHintType.ERROR_CORRECTION to
+                    com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M,
+                com.google.zxing.EncodeHintType.CHARACTER_SET to "UTF-8",
+            )
+            val matrix = com.google.zxing.qrcode.QRCodeWriter()
+                .encode(content, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0, hints)
+            val w = matrix.width
+            val h = matrix.height
+            val pixels = IntArray(w * h)
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    pixels[y * w + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
+                }
+            }
+            Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        } catch (e: Exception) {
+            null
+        }
+        qrCache = bitmap
+        qrCacheFor = content
+        return bitmap
+    }
+
     private fun drawPairing(canvas: Canvas, now: Long) {
-        panel(canvas, height * 0.10f, height * 0.90f, 0.10f)
+        panel(canvas, height * 0.06f, height * 0.94f, 0.04f)
         textPaint.textAlign = Paint.Align.CENTER
 
-        textPaint.textSize = 132f * unit
+        textPaint.textSize = 96f * unit
         textPaint.color = 0xFF22E7FF.toInt()
-        canvas.drawText("SALTO", vpX, height * 0.24f, textPaint)
+        canvas.drawText("SALTO", vpX, height * 0.175f, textPaint)
 
-        textPaint.textSize = 38f * unit
+        val leftX = width * 0.29f
+        val rightX = width * 0.71f
+        drawScanColumn(canvas, leftX)
+        drawCodeColumn(canvas, rightX, now)
+
+        // divider between the two ways in
+        stroke.shader = null
+        stroke.strokeWidth = 2f * unit
+        stroke.color = 0x2222E7FF
+        canvas.drawLine(vpX, height * 0.24f, vpX, height * 0.80f, stroke)
+
+        textPaint.textSize = 32f * unit
+        textPaint.color = 0xFFFFE24A.toInt()
+        canvas.drawText("Apretá OK en el control para ver una demo sin celular", vpX, height * 0.915f, textPaint)
+    }
+
+    /** The no-install path: scan and play. */
+    private fun drawScanColumn(canvas: Canvas, cx: Float) {
+        textPaint.textSize = 44f * unit
+        textPaint.color = 0xFF7CFF4A.toInt()
+        canvas.drawText("ESCANEÁ Y JUGÁ", cx, height * 0.26f, textPaint)
+
+        val qr = qrBitmap(webUrl)
+        if (qr == null) {
+            textPaint.textSize = 32f * unit
+            textPaint.color = 0xFFFF9B9B.toInt()
+            canvas.drawText("Conectá esta tele al Wi-Fi", cx, height * 0.5f, textPaint)
+            return
+        }
+
+        val side = height * 0.42f
+        val top = height * 0.31f
+        val quiet = 14f * unit
+        fill.shader = null
+        fill.color = Color.WHITE
+        canvas.drawRoundRect(
+            RectF(cx - side / 2f - quiet, top - quiet, cx + side / 2f + quiet, top + side + quiet),
+            10f * unit, 10f * unit, fill,
+        )
+        // Filtering off: the modules must stay hard-edged for the phone camera to lock on.
+        val wasFiltering = fill.isFilterBitmap
+        fill.isFilterBitmap = false
+        canvas.drawBitmap(qr, null, RectF(cx - side / 2f, top, cx + side / 2f, top + side), fill)
+        fill.isFilterBitmap = wasFiltering
+
+        textPaint.textSize = 30f * unit
+        textPaint.color = 0xDDFFFFFF.toInt()
+        canvas.drawText("con la cámara del celular · no instalás nada", cx, top + side + 52f * unit, textPaint)
+
+        textPaint.textSize = 24f * unit
+        textPaint.color = 0x88FFFFFF.toInt()
+        canvas.drawText("La primera vez el celular avisa «la conexión no es privada»:", cx, top + side + 92f * unit, textPaint)
+        canvas.drawText("es esta tele. Tocá «Avanzado» y seguí.", cx, top + side + 122f * unit, textPaint)
+    }
+
+    /** The installed-app path: type the code. */
+    private fun drawCodeColumn(canvas: Canvas, cx: Float, now: Long) {
+        textPaint.textSize = 44f * unit
+        textPaint.color = 0xFFFF2E88.toInt()
+        canvas.drawText("O CON LA APP", cx, height * 0.26f, textPaint)
+
+        textPaint.textSize = 30f * unit
         textPaint.color = 0xCCFFFFFF.toInt()
-        canvas.drawText("Instalá «Salto» en el celular y conectalo con este código", vpX, height * 0.32f, textPaint)
+        canvas.drawText("Abrí «Salto» y poné este código", cx, height * 0.325f, textPaint)
 
-        // the code, in big boxes
-        val boxW = 118f * unit
-        val gap = 22f * unit
+        val boxW = 96f * unit
+        val gap = 18f * unit
         val totalW = pairingCode.length * boxW + (pairingCode.length - 1) * gap
-        var x = vpX - totalW / 2f
-        val boxTop = height * 0.38f
+        var x = cx - totalW / 2f
+        val boxTop = height * 0.37f
         val pulse = 0.5f + 0.5f * sin(now / 420.0).toFloat()
         for (ch in pairingCode) {
             val rect = RectF(x, boxTop, x + boxW, boxTop + boxW * 1.25f)
+            fill.shader = null
             fill.color = 0xFF160B2E.toInt()
-            canvas.drawRoundRect(rect, 16f * unit, 16f * unit, fill)
+            canvas.drawRoundRect(rect, 14f * unit, 14f * unit, fill)
+            stroke.shader = null
             stroke.strokeWidth = 5f * unit
             stroke.color = withAlpha(0xFFFF2E88.toInt(), (150 + 105 * pulse).toInt())
-            canvas.drawRoundRect(rect, 16f * unit, 16f * unit, stroke)
-            textPaint.textSize = 104f * unit
+            canvas.drawRoundRect(rect, 14f * unit, 14f * unit, stroke)
+            textPaint.textSize = 84f * unit
             textPaint.color = Color.WHITE
-            canvas.drawText(ch.toString(), rect.centerX(), rect.centerY() + 38f * unit, textPaint)
+            canvas.drawText(ch.toString(), rect.centerX(), rect.centerY() + 30f * unit, textPaint)
             x += boxW + gap
         }
 
-        textPaint.textSize = 30f * unit
+        textPaint.textSize = 28f * unit
         textPaint.color = 0x99FFFFFF.toInt()
         canvas.drawText(
-            if (address.isEmpty()) "Conectá la tele y el celular a la misma red Wi-Fi" else "Esta tele: $address",
-            vpX,
-            height * 0.66f,
-            textPaint,
+            if (address.isEmpty()) "Conectá la tele y el celular al mismo Wi-Fi" else "Esta tele: $address",
+            cx, height * 0.60f, textPaint,
         )
 
-        textPaint.textSize = 34f * unit
-        textPaint.color = 0xFFFFE24A.toInt()
-        canvas.drawText("Apretá OK en el control para ver una demo sin celular", vpX, height * 0.74f, textPaint)
-
-        textPaint.textSize = 28f * unit
+        textPaint.textSize = 26f * unit
         textPaint.color = 0x88FFFFFF.toInt()
-        canvas.drawText(
-            "Necesitás 2 o 3 metros libres delante del celular, apoyado de forma que te vea entero",
-            vpX,
-            height * 0.82f,
-            textPaint,
-        )
+        canvas.drawText("Necesitás 2 o 3 metros libres delante del celular,", cx, height * 0.71f, textPaint)
+        canvas.drawText("apoyado de forma que te vea entero", cx, height * 0.745f, textPaint)
     }
 
     private fun drawReady(canvas: Canvas, now: Long) {

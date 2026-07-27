@@ -17,9 +17,11 @@ import android.app.Activity
 import com.salto.core.CueTrack
 import com.salto.core.CueTrackSource
 import com.salto.core.GamePhase
+import com.salto.core.GestureEngine
 import com.salto.core.ObstacleSource
 import com.salto.core.PairingCode
 import com.salto.core.ProceduralSource
+import com.salto.core.Msg
 import com.salto.core.StateMsg
 import com.salto.core.Wire
 import java.net.Inet4Address
@@ -36,6 +38,13 @@ class TvActivity : Activity() {
     private lateinit var view: GameView
     private lateinit var sfx: Sfx
     private var server: GameServer? = null
+    private var web: BrowserServer? = null
+
+    /**
+     * Moves for the browser client are detected here: that page only sends landmarks, so the same
+     * engine the native app runs on the phone runs on this side for it.
+     */
+    private val webGestures = GestureEngine()
     private var nsd: NsdManager? = null
     private var registration: NsdManager.RegistrationListener? = null
 
@@ -45,6 +54,7 @@ class TvActivity : Activity() {
 
     private val code = PairingCode.generate()
     private var port = Wire.DEFAULT_PORT
+    private var webPort = Wire.WEB_PORT
 
     /** Arcade plus every routine shipped in assets — the seam for the YouTube workouts. */
     private val modes = ArrayList<ObstacleSource>()
@@ -75,7 +85,7 @@ class TvActivity : Activity() {
         view.pairingCode = code
         view.engine.highScore = prefs().getInt(KEY_HIGH_SCORE, 0)
         view.onSound = { sfx.play(it) }
-        view.onFeedback = { server?.send(it) }
+        view.onFeedback = { sendToPhone(it) }
         view.onScreenChanged = { screen ->
             if (screen == GameView.Screen.OVER) {
                 prefs().edit().putInt(KEY_HIGH_SCORE, view.engine.highScore).apply()
@@ -95,6 +105,7 @@ class TvActivity : Activity() {
         main.removeCallbacks(statePush)
         unregisterService()
         server?.shutdown()
+        web?.shutdown()
         jpegWorker.shutdownNow()
         sfx.release()
     }
@@ -105,26 +116,62 @@ class TvActivity : Activity() {
         port = GameServer.freePort(Wire.DEFAULT_PORT)
         view.address = "${localAddress() ?: "sin red"}:$port"
 
-        val created = GameServer(port, code, Build.MODEL ?: "Android TV") { event ->
-            when (event) {
-                is LinkEvent.Paired -> main.post {
-                    Log.i(TAG, "phone paired: ${event.device}")
-                    view.onPhonePaired(event.device)
-                }
-                is LinkEvent.Dropped -> main.post { view.onPhoneDropped() }
-                is LinkEvent.WrongCode -> Log.w(TAG, "wrong code: ${event.tried}")
-                is LinkEvent.Action -> main.post { view.onAction(event.event.action, event.event.timestampMs) }
-                is LinkEvent.Pose -> main.post { view.onPose(event.snapshot, event.body) }
-                is LinkEvent.Camera -> decodeCameraFrame(event.jpeg)
-            }
-        }
+        val name = Build.MODEL ?: "Android TV"
+        val created = GameServer(port, code, name) { event -> onLink(event) }
         server = created
         try {
             created.start()
         } catch (e: Exception) {
-            Log.e(TAG, "could not start the server", e)
+            Log.e(TAG, "could not start the native server", e)
         }
+
+        webPort = GameServer.freePort(Wire.WEB_PORT)
+        try {
+            web = BrowserServer(webPort, assets, code, name) { event -> onLink(event) }
+                .also { it.start(NanoHttpTimeoutMs, false) }
+            Log.i(TAG, "browser client on https://${localAddress()}:$webPort")
+        } catch (e: Exception) {
+            // The native app still works without it.
+            Log.e(TAG, "could not start the browser server", e)
+            web = null
+        }
+        view.webUrl = localAddress()?.let { "https://$it:$webPort/?c=$code" } ?: ""
         registerService()
+    }
+
+    /** Both links — native app and browser — arrive here. */
+    private fun onLink(event: LinkEvent) {
+        when (event) {
+            is LinkEvent.Paired -> {
+                webGestures.reset()
+                main.post {
+                    Log.i(TAG, "paired: ${event.device}")
+                    view.onPhonePaired(event.device)
+                }
+            }
+            is LinkEvent.Dropped -> main.post { view.onPhoneDropped() }
+            is LinkEvent.WrongCode -> Log.w(TAG, "wrong code: ${event.tried}")
+            is LinkEvent.Action -> main.post { view.onAction(event.event.action, event.event.timestampMs) }
+            is LinkEvent.Pose -> {
+                val body = event.body
+                if (body != null) {
+                    main.post { view.onPose(event.snapshot, body) }
+                } else {
+                    // Detect on this thread so the move keeps its arrival timestamp.
+                    val result = webGestures.update(event.snapshot)
+                    main.post {
+                        view.onPose(event.snapshot, result.state)
+                        for (move in result.events) view.onAction(move.action, move.timestampMs)
+                    }
+                }
+            }
+            is LinkEvent.Camera -> decodeCameraFrame(event.jpeg)
+        }
+    }
+
+    private fun sendToPhone(msg: Msg) {
+        server?.send(msg)
+        web?.send(msg)
     }
 
     /** Decode the phone's preview off the UI thread, dropping frames if we fall behind. */
@@ -143,7 +190,7 @@ class TvActivity : Activity() {
 
     private fun pushState() {
         val engine = view.engine
-        server?.send(
+        sendToPhone(
             StateMsg(
                 screen = view.screen.name.lowercase(),
                 mode = engine.modeTitle,
@@ -276,6 +323,7 @@ class TvActivity : Activity() {
 
     private companion object {
         const val TAG = "SaltoTV"
+        const val NanoHttpTimeoutMs = 30_000
         const val KEY_HIGH_SCORE = "high_score"
     }
 }

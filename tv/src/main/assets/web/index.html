@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#07060f">
+<title>Salto</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="salto.css">
+</head>
+<body>
+  <header>
+    <span id="dot" class="dot"></span>
+    <span id="status">Conectando con la tele…</span>
+    <span id="score"></span>
+  </header>
+
+  <main>
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="skeleton"></canvas>
+    <div id="feedback"></div>
+    <div id="hint">Apoyá el celular apuntándote y alejate 2 o 3 metros</div>
+  </main>
+
+  <section id="panel">
+    <p id="panelText">Poné el código que muestra la tele</p>
+    <div class="row">
+      <input id="code" inputmode="text" autocapitalize="characters" autocomplete="off"
+             maxlength="4" placeholder="CÓDIGO" spellcheck="false">
+      <button id="connect">CONECTAR</button>
+    </div>
+    <button id="start" class="wide hidden">EMPEZAR (permitir la cámara)</button>
+  </section>
+
+  <div id="meters">
+    <div class="meter"><i id="mAir"></i><b>SLT</b></div>
+    <div class="meter"><i id="mCrouch"></i><b>AGA</b></div>
+    <div class="meter"><i id="mLean"></i><b>LAD</b></div>
+    <div class="meter"><i id="mLeg"></i><b>PIE</b></div>
+  </div>
+
+<script type="module" src="salto.js"></script>
+</body>
+</html>

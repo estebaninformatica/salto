@@ -30,7 +30,8 @@ sealed interface LinkEvent {
     data class Dropped(val reason: String) : LinkEvent
     data class WrongCode(val tried: String) : LinkEvent
     data class Action(val event: ActionEvent) : LinkEvent
-    data class Pose(val snapshot: PoseSnapshot, val body: BodyState) : LinkEvent
+    /** [body] is null when the client only ships landmarks and the TV must detect the moves. */
+    data class Pose(val snapshot: PoseSnapshot, val body: BodyState?) : LinkEvent
     data class Camera(val jpeg: ByteArray) : LinkEvent
 }
 
@@ -75,7 +76,7 @@ class GameServer(
             is PoseMsg -> if (conn == phone) {
                 val incoming = msg.snapshot()
                 val stamped = PoseSnapshot(SystemClock.elapsedRealtime(), incoming.xy, incoming.vis)
-                onEvent(LinkEvent.Pose(stamped, msg.st?.body() ?: BodyState(tracked = true)))
+                onEvent(LinkEvent.Pose(stamped, msg.st?.body()))
             }
             is ActionMsg -> if (conn == phone) {
                 onEvent(LinkEvent.Action(ActionEvent(msg.a, SystemClock.elapsedRealtime(), msg.s)))

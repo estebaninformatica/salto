@@ -8,3 +8,9 @@ captures/
 .externalNativeBuild/
 .cxx/
 dist/
+
+# certificado de la LAN: se genera al compilar
+tv/src/main/assets/salto-lan.p12
+
+# MediaPipe: se baja al compilar (ver fetchMediaPipe)
+tv/src/main/assets/web/mp/
