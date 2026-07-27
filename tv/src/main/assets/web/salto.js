@@ -21,6 +21,8 @@ const ui = {
 const params = new URLSearchParams(location.search);
 const SIMULATE = params.get('sim') === '1';
 const POSE_HZ = 25;
+const PREVIEW_MS = 150;      // ~7 cuadros por segundo alcanzan para el recuadro de la tele
+const PREVIEW_MAX_SIDE = 220;
 
 // Bones, mirroring com.salto.core.Lm.BONES so the phone draws the same figure as the TV.
 const BONES = [
@@ -34,7 +36,9 @@ let paired = false;
 let landmarker = null;
 let running = false;
 let lastSent = 0;
+let lastPreview = 0;
 let feedbackTimer = 0;
+const previewCanvas = document.createElement('canvas');
 
 function setStatus(text, kind) {
   ui.status.textContent = text;
@@ -184,6 +188,7 @@ function detectLoop() {
       } else {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
       }
+      shipPreview();
     }
     requestAnimationFrame(step);
   };
@@ -201,6 +206,36 @@ function shipPose(pose) {
   // No body state: the TV detects the moves with the shared engine.
   send({ t: 'pose', ts: Math.round(now), lm: packPose(pose) });
   updateMeters(pose);
+}
+
+/**
+ * A small mirrored JPEG for the thumbnail on the TV, so whoever is watching sees who is playing.
+ * Binary frames on the same socket; dropped silently if the link is busy.
+ */
+function shipPreview() {
+  if (!paired || SIMULATE) return;
+  const now = performance.now();
+  if (now - lastPreview < PREVIEW_MS) return;
+  const video = ui.video;
+  if (!video.videoWidth || !video.videoHeight) return;
+  lastPreview = now;
+
+  const scale = PREVIEW_MAX_SIDE / Math.max(video.videoWidth, video.videoHeight);
+  const w = Math.max(1, Math.round(video.videoWidth * scale));
+  const h = Math.max(1, Math.round(video.videoHeight * scale));
+  if (previewCanvas.width !== w || previewCanvas.height !== h) {
+    previewCanvas.width = w;
+    previewCanvas.height = h;
+  }
+  const ctx = previewCanvas.getContext('2d');
+  ctx.save();
+  ctx.translate(w, 0);
+  ctx.scale(-1, 1); // mirrored, like the phone preview and the native app
+  ctx.drawImage(video, 0, 0, w, h);
+  ctx.restore();
+  previewCanvas.toBlob((blob) => {
+    if (blob && socket && socket.readyState === WebSocket.OPEN) socket.send(blob);
+  }, 'image/jpeg', 0.4);
 }
 
 function draw(ctx, canvas, pose) {

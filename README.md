@@ -99,7 +99,9 @@ Decisiones que importan:
   que la corrección siga siendo la correcta.
 - **La tele le pone su propio reloj a cada movimiento que llega**: el reloj del celular no tiene
   relación con el de la tele, y en una LAN el salto son milisegundos.
-- **El tráfico es liviano**: ~10 kB/s de cuerpo, medido en un test.
+- **El tráfico es liviano**: ~10 kB/s de puntos del cuerpo (medido en un test), más el video del
+  recuadro, que va aparte como JPEG chico (220 px de lado, ~7 por segundo) y se puede tirar sin que
+  el juego se entere.
 
 ## Por qué el navegador avisa «la conexión no es privada»
 
@@ -140,7 +142,8 @@ como reloj. Las rutinas de ejemplo están en `tv/src/main/assets/rutinas.json`.
   demo sin celular.
 - **Navegador**, Chrome en Android 14: la página carga desde la tele por HTTPS, el contexto es
   seguro, `getUserMedia` entrega la cámara frontal (480x640), el WebSocket seguro conecta con el
-  mismo certificado, y MediaPipe se inicializa con el modelo que sirve la tele.
+  mismo certificado, y MediaPipe se inicializa con el modelo que sirve la tele. El video en vivo
+  del recuadro llega a la tele y se dibuja (verificado con Chrome de escritorio y cámara falsa).
 - **Camino completo del navegador** con `node tools/web-client-check.mjs <CÓDIGO>`: empareja, la tele
   detecta «manos arriba» desde los puntos crudos y arranca la partida, juzga los movimientos
   (PERFECTO de 220 puntos) y devuelve el feedback. Sin crashes en ninguno de los dos lados.

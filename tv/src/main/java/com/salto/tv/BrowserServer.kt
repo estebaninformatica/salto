@@ -63,6 +63,11 @@ class BrowserServer(
         }
 
         override fun onMessage(message: WebSocketFrame) {
+            if (message.opCode == WebSocketFrame.OpCode.Binary) {
+                // Camera preview for the thumbnail on the TV.
+                if (this == phone) message.binaryPayload?.let { onEvent(LinkEvent.Camera(it)) }
+                return
+            }
             handle(this, message.textPayload ?: return)
         }
 
