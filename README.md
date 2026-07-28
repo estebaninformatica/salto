@@ -14,6 +14,23 @@ En la tele se instala un APK. **En el celular hay dos formas, y una no necesita 
 
 No hay servidor ni nube: los dos aparatos hablan directo por tu Wi-Fi.
 
+## Modos
+
+| Modo | De qué se trata |
+|---|---|
+| **ARCADE** | El infinito: barras, frutas, bombas y estrellas cada vez más rápido |
+| **BOMBITA** | El laberinto. **Marchás en el lugar y tu personaje camina; girás el cuerpo y él dobla; tirás una piña y deja una bomba.** Rompé cajas, volá enemigos y no te quedes al lado de tu propia bomba |
+| **DESAFÍO DEL DÍA** | El mismo recorrido para todos, hoy. Mañana cambia: sirve para competir de verdad |
+| **DUELO** | Dos jugadores, un turno cada uno, el mismo recorrido. Gana el que más puntos hace |
+| **RUTINAS** | Coreografías con tiempos (`FRUTAS Y BOMBAS`, `BOXEO BÁSICO`, `CALENTAMIENTO`) |
+
+Cada partida termina con una **medalla de D a S** según cómo te fue, y el puntaje entra en los
+**récords con tu nombre** (el celular lo pregunta una sola vez). Los récords son por modo, así que
+cada uno tiene su tabla.
+
+En el menú te movés con ◀ ▶ del control **o girando el cuerpo**, y entrás con OK **o levantando las
+manos**: se puede jugar entero sin tocar el control.
+
 ## Cómo se juega
 
 1. Abrí **Salto TV** en la tele. Muestra un QR, la dirección escrita (`http://…:8080`), un código de
@@ -82,6 +99,7 @@ core/    Kotlin puro, sin Android: se puede testear con un reloj determinístico
   Pose.kt          33 puntos del cuerpo (layout BlazePose) + empaquetado para la red
   GestureEngine.kt cuerpo -> movimientos (salto, agachada, esquive, piña, un pie)
   Game.kt          obstáculos, ventanas de tiempo, puntaje, vidas, niveles
+  MazeGame.kt      BOMBITA: grilla, bombas, fuego encadenado, enemigos (todo testeado)
   CueTrack.kt      coreografías con tiempos: el enganche para las rutinas de YouTube
   PoseSim.kt       cuerpo sintético: tests y modo demo de la tele
   Soundtrack.kt    la música, sintetizada en código (y testeada)
@@ -94,6 +112,10 @@ tools/   web-client-check.mjs: prueba el camino del navegador sin navegador
 
 Decisiones que importan:
 
+- **BOMBITA se maneja como se mueve el personaje**: marchar en el lugar (el motor mide la cadencia
+  de los tobillos), girar el cuerpo (los hombros se angostan al girar y la nariz se corre: eso da
+  el sentido) y tirar una piña. Volante de tanque en vez de «inclinate para ir a la izquierda»,
+  porque con cuatro direcciones en una grilla inclinarse no puede expresar «abajo».
 - **La app nativa detecta en el celular; el navegador solo manda los puntos del cuerpo** y la
   detección corre en la tele. Es el mismo `GestureEngine` de Kotlin en los dos casos: una sola
   implementación de las reglas en vez de una en Kotlin y una copia en JavaScript que se despega.
@@ -174,6 +196,9 @@ como reloj. Las rutinas de ejemplo están en `tv/src/main/assets/rutinas.json`.
 - `core`: 30 tests, incluye una prueba end-to-end que pasa un cuerpo sintético por el detector, lo
   serializa a JSON y lo juega (0 errados, ~6 de cada 10 perfectos), más una que mide el ancho de
   banda y otra que verifica la latencia de detección.
+- **BOMBITA** manejado desde la terminal con `node tools/bombita-check.mjs <CÓDIGO>`: elige el modo
+  girando el cuerpo, entra con las manos arriba, y después marcha, dobla y pone bombas — todo a
+  partir de puntos crudos, pasando por el motor de gestos de la tele.
 - **Contenido y dibujo** en el emulador: frutas con la mano que corresponde, bombas que hay que
   dejar pasar, estrellas de bonus, puntajes que saltan, barra de combo, cielo con estrellas y luna.
 - **App nativa**, emuladores Android TV 34 + celular 34: emparejado por código, streaming de cuerpo y

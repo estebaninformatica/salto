@@ -49,9 +49,6 @@ class TvActivity : Activity() {
     private val decoding = AtomicBoolean(false)
 
 
-    /** Arcade plus every routine shipped in assets — the seam for the YouTube workouts. */
-    private val modes = ArrayList<ObstacleSource>()
-    private var modeIndex = 0
 
     private val statePush = object : Runnable {
         override fun run() {
@@ -94,8 +91,9 @@ class TvActivity : Activity() {
             pushState()
         }
 
-        modes.add(ProceduralSource(seed = System.currentTimeMillis()))
-        loadRoutines().forEach { modes.add(CueTrackSource(it)) }
+        view.records = loadRecords()
+        view.onRecord = { mode, name, score -> saveRecord(mode, name, score) }
+        view.menu = buildMenu()
 
         music.play(Music.Track.MENU)
         NetLink.listen { event -> onLink(event) }
@@ -133,7 +131,8 @@ class TvActivity : Activity() {
             is LinkEvent.Paired -> {
                 webGestures.reset()
                 main.post {
-                    Log.i(TAG, "paired: ${event.device}")
+                    Log.i(TAG, "paired: ${event.device} (${event.player})")
+                    view.playerName = event.player.ifBlank { "JUGADOR" }.take(10).uppercase()
                     view.onPhonePaired(event.device)
                 }
             }
@@ -215,12 +214,86 @@ class TvActivity : Activity() {
         emptyList()
     }
 
-    private fun cycleMode(delta: Int) {
-        if (modes.size < 2 || view.engine.phase == GamePhase.RUNNING) return
-        modeIndex = ((modeIndex + delta) % modes.size + modes.size) % modes.size
-        view.engine.setSource(modes[modeIndex])
-        sfx.play(Sfx.Kind.TICK)
-        view.invalidate()
+    /**
+     * The modes on offer. Arcade and the maze are the two games; the daily challenge is the same
+     * arcade run for everybody on a given day, which is what makes comparing scores mean something.
+     */
+    private fun buildMenu(): List<GameView.MenuEntry> {
+        val calendar = java.util.Calendar.getInstance()
+        val daySeed = (calendar.get(java.util.Calendar.YEAR) * 1000L +
+            calendar.get(java.util.Calendar.DAY_OF_YEAR))
+        val entries = ArrayList<GameView.MenuEntry>()
+        entries += GameView.MenuEntry(
+            "ARCADE",
+            "Esquivá todo lo que venga: barras, frutas, bombas y estrellas. Se acelera y no termina.",
+            GameView.Kind.RUNNER,
+            ProceduralSource(seed = System.currentTimeMillis()),
+            accent = 0xFF22E7FF.toInt(),
+        )
+        entries += GameView.MenuEntry(
+            "BOMBITA",
+            "Marchá en el lugar y caminás. Girá el cuerpo y doblás. Tirá una piña y dejás una bomba.",
+            GameView.Kind.MAZE,
+            accent = 0xFF7CFF4A.toInt(),
+        )
+        entries += GameView.MenuEntry(
+            "DESAFÍO DEL DÍA",
+            "El mismo recorrido para todos, hoy. Mañana cambia: a ver quién lo hace mejor.",
+            GameView.Kind.RUNNER,
+            ProceduralSource(seed = daySeed),
+            accent = 0xFFFFE24A.toInt(),
+        )
+        entries += GameView.MenuEntry(
+            "DUELO",
+            "Dos jugadores, un turno cada uno, el mismo recorrido. Gana el que más puntos hace.",
+            GameView.Kind.RUNNER,
+            ProceduralSource(seed = daySeed + 7),
+            duel = true,
+            accent = 0xFFFF2E88.toInt(),
+        )
+        for (routine in loadRoutines()) {
+            entries += GameView.MenuEntry(
+                routine.title,
+                "Rutina con tiempos, ${routine.cues.size} movimientos en ${routine.durationMs / 1000} segundos.",
+                GameView.Kind.RUNNER,
+                CueTrackSource(routine),
+                accent = 0xFFB07CFF.toInt(),
+            )
+        }
+        return entries
+    }
+
+    // ---------------------------------------------------------------- records
+
+    private fun loadRecords(): Map<String, List<Pair<String, Int>>> {
+        val stored = prefs().getString(KEY_RECORDS, "").orEmpty()
+        if (stored.isBlank()) return emptyMap()
+        return stored.split('\n').mapNotNull { line ->
+            val mode = line.substringBefore('=', "")
+            val body = line.substringAfter('=', "")
+            if (mode.isBlank() || body.isBlank()) return@mapNotNull null
+            val rows = body.split('|').mapNotNull { row ->
+                val name = row.substringBeforeLast(':', "")
+                val score = row.substringAfterLast(':', "").toIntOrNull()
+                if (name.isBlank() || score == null) null else name to score
+            }
+            mode to rows
+        }.toMap()
+    }
+
+    /** Top five per mode, kept as one flat string: it is a scoreboard, not a database. */
+    private fun saveRecord(mode: String, name: String, score: Int) {
+        if (score <= 0) return
+        val current = HashMap(view.records)
+        val rows = (current[mode].orEmpty() + (name to score))
+            .sortedByDescending { it.second }
+            .take(5)
+        current[mode] = rows
+        view.records = current
+        val flat = current.entries.joinToString("\n") { (key, list) ->
+            key + "=" + list.joinToString("|") { "${it.first}:${it.second}" }
+        }
+        prefs().edit().putString(KEY_RECORDS, flat).apply()
     }
 
     // ---------------------------------------------------------------- remote control
@@ -242,14 +315,9 @@ class TvActivity : Activity() {
                 view.flashNote(if (on) "MÚSICA ON" else "MÚSICA OFF")
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_LEFT -> {
-                cycleMode(-1)
-                return true
-            }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                cycleMode(1)
-                return true
-            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (view.onNavigate(-1)) return true
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (view.onNavigate(1)) return true
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (view.onRecords()) return true
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
                 if (view.onBackPressed()) return true
             }
@@ -263,5 +331,6 @@ class TvActivity : Activity() {
         const val TAG = "SaltoTV"
         const val NanoHttpTimeoutMs = 30_000
         const val KEY_HIGH_SCORE = "high_score"
+        const val KEY_RECORDS = "records"
     }
 }

@@ -14,7 +14,14 @@ enum class PlayerAction {
     PUNCH_LEFT,
     PUNCH_RIGHT,
     ONE_LEG,
-    HANDS_UP;
+    HANDS_UP,
+
+    /** Turning your whole body: how you steer in the maze. */
+    TURN_LEFT,
+    TURN_RIGHT,
+
+    /** One footfall of walking on the spot. */
+    STEP;
 
     val isPunch: Boolean get() = this == PUNCH_LEFT || this == PUNCH_RIGHT
     val isDodge: Boolean get() = this == DODGE_LEFT || this == DODGE_RIGHT
@@ -43,6 +50,10 @@ data class BodyState(
     val reachLeft: Float = 0f,
     val reachRight: Float = 0f,
     val handsUp: Boolean = false,
+    /** 0 standing still, 1 marching hard on the spot. */
+    val walk: Float = 0f,
+    /** -1 turned fully to the player's left, +1 to their right, 0 facing the phone. */
+    val yaw: Float = 0f,
 ) {
     val isCrouching: Boolean get() = crouch > 0.6f
     val isAirborne: Boolean get() = air > 0.5f
@@ -58,6 +69,9 @@ data class BodyState(
         PlayerAction.PUNCH_RIGHT -> reachRight > 0.86f
         PlayerAction.ONE_LEG -> isOnOneLeg
         PlayerAction.HANDS_UP -> handsUp
+        PlayerAction.TURN_LEFT -> yaw < -0.45f
+        PlayerAction.TURN_RIGHT -> yaw > 0.45f
+        PlayerAction.STEP -> walk > 0.35f
     }
 }
 
@@ -76,6 +90,10 @@ data class GestureConfig(
     val punchVelocity: Float = 1.0f,
     /** Ankle height difference that counts as standing on one leg. */
     val oneLegLift: Float = 0.24f,
+    /** Ankle swing, in torso lengths, that counts as a footfall when marching on the spot. */
+    val stepSwing: Float = 0.055f,
+    /** How far the body must be turned before the maze takes it as a turn. */
+    val turnTrigger: Float = 0.42f,
     /** A held pose must survive this long before it is reported. */
     val holdMs: Long = 160L,
     /** Minimum gap between two events of the same kind. */
@@ -123,6 +141,11 @@ class GestureEngine(private val cfg: GestureConfig = GestureConfig()) {
     private var baseHeadY = Float.NaN
     private var baseShoulderX = Float.NaN
     private var baseTorso = Float.NaN
+    private var baseSpan = Float.NaN
+    private var walkSpeed = 0f
+    private var lastStepTs = 0L
+    private var lastSwingSign = 0
+    private var steppedThisFrame = false
 
     private val lastFired = HashMap<PlayerAction, Long>()
     private val heldSince = HashMap<PlayerAction, Long>()
@@ -150,6 +173,11 @@ class GestureEngine(private val cfg: GestureConfig = GestureConfig()) {
         baseHeadY = Float.NaN
         baseShoulderX = Float.NaN
         baseTorso = Float.NaN
+        baseSpan = Float.NaN
+        walkSpeed = 0f
+        lastStepTs = 0L
+        lastSwingSign = 0
+        steppedThisFrame = false
         lastFired.clear()
         heldSince.clear()
         latched.clear()
@@ -241,6 +269,37 @@ class GestureEngine(private val cfg: GestureConfig = GestureConfig()) {
         val handsUp = snap.v(Lm.LEFT_WRIST) > cfg.minVisibility && snap.v(Lm.RIGHT_WRIST) > cfg.minVisibility &&
             snap.y(Lm.LEFT_WRIST) < chestY - 0.25f * t && snap.y(Lm.RIGHT_WRIST) < chestY - 0.25f * t
 
+        // ---- turning: a body seen from the front is widest; turning away narrows it -----------
+        val span = abs(snap.x(Lm.LEFT_SHOULDER) - snap.x(Lm.RIGHT_SHOULDER))
+        if (baseSpan.isNaN()) baseSpan = span
+        val compression = (1f - span / baseSpan.coerceAtLeast(0.02f)).coerceIn(0f, 1f)
+        val noseOffset = if (headVisible && span > 0.01f) {
+            ((snap.x(Lm.NOSE) - shoulderX) / (span * 0.5f)).coerceIn(-1.5f, 1.5f)
+        } else 0f
+        // Narrowing says *how much*, the nose sliding off centre says *which way*.
+        val yaw = (noseOffset * (compression * 2.4f).coerceIn(0f, 1f)).coerceIn(-1f, 1f)
+
+        // ---- walking on the spot: the ankles take turns being the high one -------------------
+        var walk = walkSpeed
+        if (anklesVisible) {
+            val swing = (ankleRY - ankleLY) / t
+            val crossed = (swing > cfg.stepSwing && lastSwingSign <= 0) || (swing < -cfg.stepSwing && lastSwingSign >= 0)
+            if (crossed) {
+                lastSwingSign = if (swing > 0) 1 else -1
+                val gap = if (lastStepTs == 0L) 600L else (ts - lastStepTs).coerceIn(120L, 2_000L)
+                lastStepTs = ts
+                // Two footfalls make a stride; 2 strides a second is a brisk march.
+                walkSpeed = (500f / gap).coerceIn(0f, 1.4f)
+                steppedThisFrame = true
+            } else if (ts - lastStepTs > 700L) {
+                walkSpeed *= 0.82f
+            }
+            walk = walkSpeed.coerceIn(0f, 1f)
+        } else {
+            walkSpeed *= 0.9f
+            walk = walkSpeed
+        }
+
         val calibrated = frames > 8
         state = BodyState(
             tracked = true,
@@ -252,6 +311,8 @@ class GestureEngine(private val cfg: GestureConfig = GestureConfig()) {
             reachLeft = reachL,
             reachRight = reachR,
             handsUp = handsUp,
+            walk = walk,
+            yaw = yaw,
         )
 
         // ---- discrete events -------------------------------------------------------------
@@ -319,6 +380,29 @@ class GestureEngine(private val cfg: GestureConfig = GestureConfig()) {
                 strength = 1f,
                 holdMs = 300L,
             )
+            edge(
+                PlayerAction.TURN_LEFT, ts, events,
+                trigger = yaw < -cfg.turnTrigger,
+                rearm = yaw > -cfg.turnTrigger * 0.45f,
+                strength = 1f + abs(yaw),
+                holdMs = 120L,
+            )
+            edge(
+                PlayerAction.TURN_RIGHT, ts, events,
+                trigger = yaw > cfg.turnTrigger,
+                rearm = yaw < cfg.turnTrigger * 0.45f,
+                strength = 1f + abs(yaw),
+                holdMs = 120L,
+            )
+            if (steppedThisFrame) {
+                steppedThisFrame = false
+                // Footfalls are a rhythm, not a pose: no hysteresis, just a short debounce.
+                val last = lastFired[PlayerAction.STEP]
+                if (last == null || ts - last > 140L) {
+                    lastFired[PlayerAction.STEP] = ts
+                    events.add(ActionEvent(PlayerAction.STEP, ts, 1f + walk))
+                }
+            }
         }
 
         // ---- re-learn the neutral pose while the player is standing quietly ---------------
@@ -327,6 +411,7 @@ class GestureEngine(private val cfg: GestureConfig = GestureConfig()) {
             val a = cfg.baselineAlpha
             baseHipY = ema(baseHipY, hipY, a)
             baseShoulderX = ema(baseShoulderX, shoulderX, a)
+            baseSpan = ema(baseSpan, span, a * 0.6f)
             baseTorso = ema(baseTorso, t, a)
             baseHeadY = if (headVisible) {
                 if (baseHeadY.isNaN()) headY else ema(baseHeadY, headY, a)

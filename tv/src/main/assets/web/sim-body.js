@@ -9,9 +9,15 @@ export const LANDMARKS = 33;
 
 export const MOVES = ['jump', 'duck', 'left', 'right', 'punch', 'leg', 'handsup'];
 
+/** Extra shapes the maze needs: marching on the spot and turning the whole body. */
+export const MAZE_MOVES = ['march', 'turnleft', 'turnright'];
+
 /** @param kind one of MOVES, @param amp 0..1 how far into the move the body is. */
-export function syntheticBody(kind, amp) {
+export function syntheticBody(kind, amp, phase = 0) {
   const lift = kind === 'jump' ? amp * 0.16 : 0;
+  // Turning narrows the shoulders and slides the nose, exactly like a real body does to a camera.
+  const yaw = kind === 'turnleft' ? -amp : (kind === 'turnright' ? amp : 0);
+  const marching = kind === 'march';
   const crouch = kind === 'duck' ? amp : 0;
   const lean = kind === 'left' ? -amp : (kind === 'right' ? amp : 0);
   const punch = kind === 'punch' ? amp : 0;
@@ -19,6 +25,7 @@ export function syntheticBody(kind, amp) {
   const handsUp = kind === 'handsup' && amp > 0.2;
 
   const cx = 0.5 + lean * 0.14;
+  const squash = 1 - 0.55 * Math.abs(yaw);
   const headY = 0.22 + crouch * 0.15 - lift;
   const shY = 0.35 + crouch * 0.13 - lift;
   const hipY = 0.55 + crouch * 0.10 - lift;
@@ -28,11 +35,11 @@ export function syntheticBody(kind, amp) {
   const at = (x, y) => ({ x, y, z: 0, visibility: 1 });
   const b = new Array(LANDMARKS).fill(null).map(() => at(cx, hipY));
 
-  b[0] = at(cx, headY);
-  b[11] = at(cx - 0.085, shY);
-  b[12] = at(cx + 0.085, shY);
-  b[23] = at(cx - 0.058, hipY);
-  b[24] = at(cx + 0.058, hipY);
+  b[0] = at(cx + yaw * 0.077, headY);
+  b[11] = at(cx - 0.085 * squash, shY);
+  b[12] = at(cx + 0.085 * squash, shY);
+  b[23] = at(cx - 0.058 * squash, hipY);
+  b[24] = at(cx + 0.058 * squash, hipY);
 
   for (const [sh, el, wr, side] of [[11, 13, 15, -1], [12, 14, 16, 1]]) {
     const sx = b[sh].x;
@@ -54,12 +61,20 @@ export function syntheticBody(kind, amp) {
     b[wr] = at(wx, wy);
   }
 
-  b[25] = at(cx - 0.058, kneeY - leg * 0.06);
-  b[26] = at(cx + 0.058, kneeY);
-  b[27] = at(cx - 0.058, ankY - leg * 0.11);
-  b[28] = at(cx + 0.058, ankY);
-  b[31] = at(cx - 0.028, ankY - leg * 0.11 + 0.016);
-  b[32] = at(cx + 0.088, ankY + 0.016);
+  // Marching: the ankles take turns being the high one, which is what the engine looks for.
+  const swing = marching ? Math.sin(2 * Math.PI * phase) : 0;
+  const stepL = Math.max(0, swing) * 0.055;
+  const stepR = Math.max(0, -swing) * 0.055;
+  b[25] = at(cx - 0.058, kneeY - leg * 0.06 - stepL * 0.5);
+  b[26] = at(cx + 0.058, kneeY - stepR * 0.5);
+  b[27] = at(cx - 0.058, ankY - leg * 0.11 - stepL);
+  b[28] = at(cx + 0.058, ankY - stepR);
+  b[31] = at(cx - 0.028, ankY - leg * 0.11 - stepL + 0.016);
+  b[32] = at(cx + 0.088, ankY - stepR + 0.016);
+
+  // Handed back in raw camera space, the way MediaPipe reports a real body: packPose mirrors it.
+  // Without this the test rig would be mirrored twice and left and right would swap.
+  for (const point of b) point.x = 1 - point.x;
   return b;
 }
 

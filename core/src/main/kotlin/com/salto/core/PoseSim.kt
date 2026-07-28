@@ -1,6 +1,7 @@
 package com.salto.core
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -30,6 +31,13 @@ class PoseRig {
     var legLift = 0f
 
     var handsUp = false
+
+    /** -1 turned to the player's left, +1 to their right: narrows the shoulders and slides the nose. */
+    var yaw = 0f
+
+    /** Phase of a stride when marching on the spot, 0..1. Negative means standing still. */
+    var march = -1f
+
     var visibility = 1f
 
     fun reset() {
@@ -41,6 +49,8 @@ class PoseRig {
         punchRight = 0f
         legLift = 0f
         handsUp = false
+        yaw = 0f
+        march = -1f
         visibility = 1f
     }
 
@@ -69,9 +79,10 @@ class PoseRig {
 
         val torso = hipY - shoulderY
 
-        // head
-        put(Lm.NOSE, headX, headY)
-        put(Lm.LEFT_EYE_INNER, headX - 0.012f, headY - 0.02f)
+        // head — the nose slides off centre towards wherever the body is facing
+        val noseX = headX + yaw * 0.085f * 0.9f
+        put(Lm.NOSE, noseX, headY)
+        put(Lm.LEFT_EYE_INNER, noseX - 0.012f, headY - 0.02f)
         put(Lm.LEFT_EYE, headX - 0.022f, headY - 0.022f)
         put(Lm.LEFT_EYE_OUTER, headX - 0.032f, headY - 0.022f)
         put(Lm.RIGHT_EYE_INNER, headX + 0.012f, headY - 0.02f)
@@ -82,9 +93,10 @@ class PoseRig {
         put(Lm.MOUTH_LEFT, headX - 0.018f, headY + 0.03f)
         put(Lm.MOUTH_RIGHT, headX + 0.018f, headY + 0.03f)
 
-        // shoulders / hips
-        val shHalf = 0.085f
-        val hipHalf = 0.058f
+        // shoulders / hips — turning the body narrows what the camera sees of them
+        val turnSquash = 1f - 0.55f * abs(yaw)
+        val shHalf = 0.085f * turnSquash
+        val hipHalf = 0.058f * turnSquash
         put(Lm.LEFT_SHOULDER, shoulderCx - shHalf, shoulderY)
         put(Lm.RIGHT_SHOULDER, shoulderCx + shHalf, shoulderY)
         put(Lm.LEFT_HIP, hipCx - hipHalf, hipY)
@@ -129,9 +141,14 @@ class PoseRig {
         arm(Lm.LEFT_SHOULDER, Lm.LEFT_ELBOW, Lm.LEFT_WRIST, Lm.LEFT_PINKY, Lm.LEFT_INDEX, Lm.LEFT_THUMB, -1f, punchLeft)
         arm(Lm.RIGHT_SHOULDER, Lm.RIGHT_ELBOW, Lm.RIGHT_WRIST, Lm.RIGHT_PINKY, Lm.RIGHT_INDEX, Lm.RIGHT_THUMB, +1f, punchRight)
 
-        // legs, with one foot optionally lifted
-        val liftL = (legLift.coerceAtLeast(0f)) * 0.11f
-        val liftR = ((-legLift).coerceAtLeast(0f)) * 0.11f
+        // legs: one foot lifted for the balance pose, or alternating while marching
+        var liftL = (legLift.coerceAtLeast(0f)) * 0.11f
+        var liftR = ((-legLift).coerceAtLeast(0f)) * 0.11f
+        if (march >= 0f) {
+            val swing = sin(2.0 * PI * march).toFloat()
+            liftL += (swing.coerceAtLeast(0f)) * 0.055f
+            liftR += ((-swing).coerceAtLeast(0f)) * 0.055f
+        }
         put(Lm.LEFT_KNEE, hipCx - hipHalf - crouch * 0.02f, kneeY - liftL * 0.55f)
         put(Lm.RIGHT_KNEE, hipCx + hipHalf + crouch * 0.02f, kneeY - liftR * 0.55f)
         put(Lm.LEFT_ANKLE, hipCx - hipHalf, ankleY - liftL)
@@ -149,6 +166,8 @@ class PoseRig {
 object MoveScript {
 
     fun durationMs(action: PlayerAction): Long = when (action) {
+        PlayerAction.TURN_LEFT, PlayerAction.TURN_RIGHT -> 800L
+        PlayerAction.STEP -> 700L
         PlayerAction.JUMP -> 620L
         PlayerAction.DUCK -> 850L
         PlayerAction.DODGE_LEFT, PlayerAction.DODGE_RIGHT -> 850L
@@ -178,6 +197,10 @@ object MoveScript {
             PlayerAction.PUNCH_RIGHT -> rig.punchRight = bell
             PlayerAction.ONE_LEG -> rig.legLift = plateau
             PlayerAction.HANDS_UP -> rig.handsUp = t > 0.15f && t < 0.9f
+            PlayerAction.TURN_LEFT -> rig.yaw = -plateau
+            PlayerAction.TURN_RIGHT -> rig.yaw = plateau
+            // One stride: left foot up, then right.
+            PlayerAction.STEP -> rig.march = t
         }
     }
 

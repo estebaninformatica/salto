@@ -27,6 +27,8 @@ import com.salto.core.ProceduralSource
 import com.salto.core.Rating
 import com.salto.core.VirtualPlayer
 import com.salto.core.GestureEngine
+import com.salto.core.MazeEvent
+import com.salto.core.MazeGame
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -44,7 +46,29 @@ import kotlin.random.Random
  */
 class GameView(context: Context) : View(context) {
 
-    enum class Screen { PAIRING, READY, COUNTDOWN, PLAYING, OVER }
+    enum class Screen { PAIRING, MENU, READY, COUNTDOWN, PLAYING, OVER, RECORDS }
+
+    /** What a menu card offers. The maze is a different game, the rest feed the runner. */
+    enum class Kind { RUNNER, MAZE }
+
+    class MenuEntry(
+        val title: String,
+        val subtitle: String,
+        val kind: Kind,
+        val source: com.salto.core.ObstacleSource? = null,
+        /** Two players, one after the other, best score wins. */
+        val duel: Boolean = false,
+        val accent: Int = 0xFF22E7FF.toInt(),
+    )
+
+    /** D through S, from how the run actually went. Something to beat next time. */
+    enum class Medal(val label: String, val color: Int) {
+        S("S", 0xFFFFE24A.toInt()),
+        A("A", 0xFF7CFF4A.toInt()),
+        B("B", 0xFF22E7FF.toInt()),
+        C("C", 0xFFFF9BE0.toInt()),
+        D("D", 0xFF9A9AB5.toInt()),
+    }
 
     // ---------------------------------------------------------------- state fed from outside
     var pairingCode: String = "----"
@@ -71,6 +95,29 @@ class GameView(context: Context) : View(context) {
         private set
 
     val engine = GameEngine(ProceduralSource(seed = System.currentTimeMillis()))
+    val maze = MazeGame()
+
+    var menu: List<MenuEntry> = emptyList()
+        set(value) {
+            field = value
+            menuIndex = menuIndex.coerceIn(0, (value.size - 1).coerceAtLeast(0))
+            invalidate()
+        }
+    private var menuIndex = 0
+    val selected: MenuEntry? get() = menu.getOrNull(menuIndex)
+
+    /** Name shown on the records board; the phone sends it when it pairs. */
+    var playerName: String = "JUGADOR"
+
+    /** Top scores per mode, kept by the activity. */
+    var records: Map<String, List<Pair<String, Int>>> = emptyMap()
+
+    /** Called with (mode, name, score) when a run ends, so the activity can store it. */
+    var onRecord: ((String, String, Int) -> Unit)? = null
+
+    private var medal: Medal? = null
+    private var duelScores = intArrayOf(-1, -1)
+    private var duelTurn = 0
 
     var screen: Screen = Screen.PAIRING
         private set
@@ -88,6 +135,7 @@ class GameView(context: Context) : View(context) {
     private var lastActionAtMs: Long = 0L
 
     // ---------------------------------------------------------------- demo mode (no phone)
+    private val mazeRenderer = MazeRenderer()
     private val virtual = VirtualPlayer(skill = 0.9f, seed = 7L)
     private val demoGestures = GestureEngine()
 
@@ -180,7 +228,7 @@ class GameView(context: Context) : View(context) {
         connectedDevice = device
         demoMode = false
         virtual.reset()
-        if (screen == Screen.PAIRING) goTo(Screen.READY)
+        if (screen == Screen.PAIRING) goTo(Screen.MENU)
         onSound?.invoke(Sfx.Kind.PAIR)
         invalidate()
     }
@@ -212,15 +260,26 @@ class GameView(context: Context) : View(context) {
     }
 
     fun onAction(action: PlayerAction, timestampMs: Long) {
-        lastActionLabel = label(action)
-        lastActionAtMs = SystemClock.elapsedRealtime()
+        if (action != PlayerAction.STEP) {
+            lastActionLabel = label(action)
+            lastActionAtMs = SystemClock.elapsedRealtime()
+        }
         when (screen) {
-            Screen.PLAYING -> engine.submit(action, timestampMs)
+            Screen.PLAYING -> if (isMaze) maze.submit(action, timestampMs) else engine.submit(action, timestampMs)
             Screen.READY -> if (action == PlayerAction.HANDS_UP) startCountdown()
-            Screen.OVER -> if (action == PlayerAction.HANDS_UP) goTo(Screen.READY)
+            Screen.MENU -> when (action) {
+                // The remote is not required: turning your body walks the menu, hands up picks.
+                PlayerAction.TURN_LEFT, PlayerAction.DODGE_LEFT -> onNavigate(-1)
+                PlayerAction.TURN_RIGHT, PlayerAction.DODGE_RIGHT -> onNavigate(1)
+                PlayerAction.HANDS_UP -> chooseSelected()
+                else -> Unit
+            }
+            Screen.OVER -> if (action == PlayerAction.HANDS_UP) goTo(Screen.MENU)
             else -> Unit
         }
     }
+
+    private val isMaze: Boolean get() = selected?.kind == Kind.MAZE
 
     /** OK / Enter on the remote. */
     /** Corner note for things like the music toggle. */
@@ -233,20 +292,55 @@ class GameView(context: Context) : View(context) {
     fun onConfirm() {
         when (screen) {
             Screen.PAIRING -> startDemo()
+            Screen.MENU -> chooseSelected()
             Screen.READY -> startCountdown()
-            Screen.PLAYING -> Unit
-            Screen.COUNTDOWN -> Unit
-            Screen.OVER -> goTo(Screen.READY)
+            Screen.PLAYING, Screen.COUNTDOWN -> Unit
+            Screen.OVER -> goTo(Screen.MENU)
+            Screen.RECORDS -> goTo(Screen.MENU)
         }
+    }
+
+    /** Left/right on the remote: walks the mode carousel. */
+    fun onNavigate(delta: Int): Boolean {
+        if (screen != Screen.MENU || menu.isEmpty()) return false
+        menuIndex = ((menuIndex + delta) % menu.size + menu.size) % menu.size
+        onSound?.invoke(Sfx.Kind.TICK)
+        invalidate()
+        return true
+    }
+
+    fun onRecords(): Boolean {
+        if (screen != Screen.MENU && screen != Screen.OVER) return false
+        goTo(Screen.RECORDS)
+        return true
+    }
+
+    private fun chooseSelected() {
+        val entry = selected ?: return
+        duelScores = intArrayOf(-1, -1)
+        duelTurn = 0
+        if (entry.kind == Kind.RUNNER) entry.source?.let { engine.setSource(it) }
+        onSound?.invoke(Sfx.Kind.PAIR)
+        goTo(Screen.READY)
     }
 
     fun onBackPressed(): Boolean = when (screen) {
         Screen.PLAYING, Screen.COUNTDOWN -> {
-            engine.stop(SystemClock.elapsedRealtime())
-            goTo(if (connectedDevice != null || demoMode) Screen.READY else Screen.PAIRING)
+            val now = SystemClock.elapsedRealtime()
+            engine.stop(now)
+            maze.stop(now)
+            goTo(Screen.MENU)
             true
         }
-        Screen.READY, Screen.OVER -> {
+        Screen.RECORDS, Screen.OVER -> {
+            goTo(Screen.MENU)
+            true
+        }
+        Screen.READY -> {
+            goTo(Screen.MENU)
+            true
+        }
+        Screen.MENU -> {
             if (demoMode) {
                 demoMode = false
                 goTo(Screen.PAIRING)
@@ -262,6 +356,11 @@ class GameView(context: Context) : View(context) {
         demoMode = true
         virtual.reset()
         demoGestures.reset()
+        // The demo plays the runner: it knows how to read obstacles, not how to march a maze.
+        menu.firstOrNull { it.kind == Kind.RUNNER && !it.duel }?.let {
+            menuIndex = menu.indexOf(it)
+            it.source?.let { source -> engine.setSource(source) }
+        }
         goTo(Screen.READY)
         startCountdown()
     }
@@ -298,12 +397,17 @@ class GameView(context: Context) : View(context) {
                     onSound?.invoke(Sfx.Kind.TICK)
                 }
                 if (remaining <= 0) {
-                    engine.start(now)
+                    if (isMaze) maze.start(now) else engine.start(now)
                     goTo(Screen.PLAYING)
                     onFeedback?.invoke(FeedbackMsg(FeedbackMsg.START, "¡DALE!"))
                 }
             }
-            Screen.PLAYING -> consume(engine.tick(now, effectiveBody(now)), now)
+            Screen.PLAYING -> if (isMaze) {
+                maze.setWalking(effectiveBody(now).walk)
+                consumeMaze(maze.tick(now), now)
+            } else {
+                consume(engine.tick(now, effectiveBody(now)), now)
+            }
             else -> Unit
         }
 
@@ -317,22 +421,32 @@ class GameView(context: Context) : View(context) {
             )
         }
 
-        drawWorld(canvas, now)
-        // The corridor only holds obstacles while a run is on: nothing lingers behind the menus.
-        if (screen == Screen.PLAYING) drawObstacles(canvas, now, inFront = false)
-        drawPlayer(canvas, now)
-        if (screen == Screen.PLAYING) drawObstacles(canvas, now, inFront = true)
+        if (isMaze && (screen == Screen.PLAYING || screen == Screen.COUNTDOWN)) {
+            drawSkyOnly(canvas, now)
+            mazeRenderer.layout(width, height, maze)
+            mazeRenderer.draw(canvas, maze, now, unit)
+        } else {
+            drawWorld(canvas, now)
+            // The corridor only holds obstacles while a run is on: nothing lingers behind menus.
+            if (screen == Screen.PLAYING) drawObstacles(canvas, now, inFront = false)
+            drawPlayer(canvas, now)
+            if (screen == Screen.PLAYING) drawObstacles(canvas, now, inFront = true)
+        }
         drawParticles(canvas)
         canvas.restoreToCount(saved)
 
-        if (screen == Screen.PLAYING || screen == Screen.COUNTDOWN) drawHud(canvas, now)
+        if (screen == Screen.PLAYING || screen == Screen.COUNTDOWN) {
+            if (isMaze) mazeRenderer.drawHud(canvas, maze, unit, width, body.walk) else drawHud(canvas, now)
+        }
         if (screen == Screen.PLAYING) drawJudgment(canvas, now)
 
         when (screen) {
             Screen.PAIRING -> drawPairing(canvas, now)
+            Screen.MENU -> drawMenu(canvas, now)
             Screen.READY -> drawReady(canvas, now)
             Screen.COUNTDOWN -> drawCountdown(canvas, now)
             Screen.OVER -> drawGameOver(canvas)
+            Screen.RECORDS -> drawRecords(canvas)
             Screen.PLAYING -> Unit
         }
 
@@ -423,11 +537,7 @@ class GameView(context: Context) : View(context) {
                 onSound?.invoke(Sfx.Kind.LEVEL)
                 onFeedback?.invoke(FeedbackMsg(FeedbackMsg.LEVEL, "NIVEL ${event.level}", 0, engine.combo))
             }
-            is GameEvent.Over -> {
-                goTo(Screen.OVER)
-                onSound?.invoke(Sfx.Kind.OVER)
-                onFeedback?.invoke(FeedbackMsg(FeedbackMsg.OVER, "FIN", event.score, event.stats.bestCombo))
-            }
+            is GameEvent.Over -> finishRun(event.score, quality = event.stats.accuracy)
             is GameEvent.Whiff -> {
                 lastActionLabel = label(event.action) + " (al aire)"
                 lastActionAtMs = now
@@ -1081,6 +1191,216 @@ class GameView(context: Context) : View(context) {
         textPaint.textAlign = Paint.Align.CENTER
     }
 
+    // ---------------------------------------------------------------- maze mode
+
+    private fun consumeMaze(events: List<MazeEvent>, now: Long) {
+        for (event in events) when (event) {
+            is MazeEvent.BombPlaced -> onSound?.invoke(Sfx.Kind.TICK)
+            is MazeEvent.Exploded -> {
+                shake = 0.9f
+                flash = 0.35f
+                flashColor = 0xFFFF7A2A.toInt()
+                onSound?.invoke(Sfx.Kind.MISS)
+                for (index in event.cells) {
+                    val cx = (index % maze.cfg.width) + 0.5f
+                    val cy = (index / maze.cfg.width) + 0.5f
+                    burstAt(mazeRenderer.cellCenter(cx, cy), 6, 0xFFFF7A2A.toInt())
+                }
+            }
+            is MazeEvent.BlockBroken ->
+                burstAt(mazeRenderer.cellCenter(event.x + 0.5f, event.y + 0.5f), 8, 0xFFB0763A.toInt())
+            is MazeEvent.EnemyKilled -> {
+                val at = mazeRenderer.cellCenter(event.x, event.y)
+                burstAt(at, 26, COLOR_PERFECT)
+                popups.add(Popup("+${event.points}", at[0], at[1], 1f, COLOR_PERFECT))
+                onSound?.invoke(Sfx.Kind.PERFECT)
+                onFeedback?.invoke(FeedbackMsg(FeedbackMsg.PERFECT, "¡LE DISTE!", event.points, 0))
+            }
+            is MazeEvent.Hurt -> {
+                judgment = "¡TE AGARRARON!"
+                judgmentColor = COLOR_MISS
+                judgmentAtMs = now
+                shake = 1.4f
+                flash = 0.8f
+                flashColor = COLOR_MISS
+                onSound?.invoke(Sfx.Kind.MISS)
+                onFeedback?.invoke(FeedbackMsg(FeedbackMsg.MISS, "¡TE AGARRARON!"))
+            }
+            is MazeEvent.LevelCleared -> {
+                judgment = "NIVEL ${event.level + 1}"
+                judgmentColor = COLOR_LEVEL
+                judgmentAtMs = now
+                onSound?.invoke(Sfx.Kind.LEVEL)
+                onFeedback?.invoke(FeedbackMsg(FeedbackMsg.LEVEL, "NIVEL ${event.level + 1}"))
+            }
+            is MazeEvent.Over -> finishRun(event.score, quality = (event.level - 1) / 5f)
+            else -> Unit
+        }
+    }
+
+    private fun burstAt(at: FloatArray, count: Int, color: Int) {
+        repeat(count) {
+            val angle = rng.nextFloat() * 6.2832f
+            val speed = (120f + rng.nextFloat() * 420f) * unit
+            particles.add(
+                Particle(
+                    at[0], at[1],
+                    cos(angle) * speed, sin(angle) * speed - 120f * unit,
+                    0.5f + rng.nextFloat() * 0.4f, color, (3f + rng.nextFloat() * 7f) * unit,
+                ),
+            )
+        }
+        if (particles.size > 400) repeat(particles.size - 400) { particles.removeAt(0) }
+    }
+
+    // ---------------------------------------------------------------- end of a run
+
+    /** One exit for both games: medal, records, and the duel's turn taking. */
+    private fun finishRun(score: Int, quality: Float) {
+        medal = medalFor(score, quality)
+        onSound?.invoke(Sfx.Kind.OVER)
+        val entry = selected
+        val modeKey = entry?.title ?: "ARCADE"
+        onRecord?.invoke(modeKey, playerName, score)
+        onFeedback?.invoke(FeedbackMsg(FeedbackMsg.OVER, "FIN", score, 0))
+
+        if (entry?.duel == true) {
+            duelScores[duelTurn] = score
+            if (duelTurn == 0) {
+                duelTurn = 1
+                goTo(Screen.READY)
+                return
+            }
+        }
+        goTo(Screen.OVER)
+    }
+
+    private fun medalFor(score: Int, quality: Float): Medal = when {
+        quality >= 0.9f && score >= 6_000 -> Medal.S
+        quality >= 0.75f && score >= 3_500 -> Medal.A
+        quality >= 0.55f && score >= 1_500 -> Medal.B
+        score >= 600 -> Medal.C
+        else -> Medal.D
+    }
+
+    // ---------------------------------------------------------------- menu & records
+
+    private fun drawSkyOnly(canvas: Canvas, now: Long) {
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        drawSky(canvas, now)
+    }
+
+    private fun drawMenu(canvas: Canvas, now: Long) {
+        panel(canvas, height * 0.06f, height * 0.94f, 0.05f)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 40f * unit
+        textPaint.color = 0x99FFFFFF.toInt()
+        canvas.drawText("ELEGÍ CÓMO JUGAR", vpX, height * 0.155f, textPaint)
+
+        val entry = selected ?: return
+        val cardW = width * 0.46f
+        val cardH = height * 0.34f
+        val card = RectF(vpX - cardW / 2f, height * 0.22f, vpX + cardW / 2f, height * 0.22f + cardH)
+        fill.shader = null
+        fill.color = 0xFF160B2E.toInt()
+        canvas.drawRoundRect(card, 24f * unit, 24f * unit, fill)
+        stroke.shader = null
+        stroke.strokeWidth = 6f * unit
+        val pulse = 0.5f + 0.5f * sin(now / 380.0).toFloat()
+        stroke.color = withAlpha(entry.accent, (170 + 85 * pulse).toInt())
+        canvas.drawRoundRect(card, 24f * unit, 24f * unit, stroke)
+
+        textPaint.textSize = 78f * unit
+        textPaint.color = entry.accent
+        canvas.drawText(entry.title, vpX, card.top + 100f * unit, textPaint)
+        textPaint.textSize = 32f * unit
+        textPaint.color = 0xCCFFFFFF.toInt()
+        for ((i, line) in wrap(entry.subtitle, 42).withIndex()) {
+            canvas.drawText(line, vpX, card.top + (156f + i * 44f) * unit, textPaint)
+        }
+
+        val best = records[entry.title]?.firstOrNull()
+        textPaint.textSize = 30f * unit
+        textPaint.color = 0xFFFFE24A.toInt()
+        canvas.drawText(
+            if (best == null) "todavía nadie lo jugó" else "RÉCORD  ${best.second}  ·  ${best.first}",
+            vpX, card.bottom - 30f * unit, textPaint,
+        )
+
+        // the neighbours, so it reads as a carousel
+        if (menu.size > 1) {
+            textPaint.textSize = 34f * unit
+            val prev = menu[(menuIndex - 1 + menu.size) % menu.size]
+            val next = menu[(menuIndex + 1) % menu.size]
+            textPaint.color = 0x55FFFFFF
+            canvas.drawText("◀  ${prev.title}", vpX - cardW * 0.78f, card.centerY(), textPaint)
+            canvas.drawText("${next.title}  ▶", vpX + cardW * 0.78f, card.centerY(), textPaint)
+        }
+
+        textPaint.textSize = 34f * unit
+        textPaint.color = withAlpha(0xFFFFE24A.toInt(), (150 + 105 * pulse).toInt())
+        canvas.drawText("OK para jugar  ·  ◀ ▶ para cambiar  ·  ▼ récords", vpX, height * 0.68f, textPaint)
+
+        textPaint.textSize = 28f * unit
+        textPaint.color = 0x99FFFFFF.toInt()
+        canvas.drawText(
+            if (connectedDevice != null) "Jugás como $playerName" else "Escaneá el QR con el celular para jugar",
+            vpX, height * 0.75f, textPaint,
+        )
+        textPaint.textSize = 26f * unit
+        textPaint.color = 0x77FFFFFF
+        canvas.drawText("También podés girar el cuerpo para elegir y levantar las manos para entrar", vpX, height * 0.80f, textPaint)
+    }
+
+    private fun drawRecords(canvas: Canvas) {
+        panel(canvas, height * 0.08f, height * 0.92f, 0.16f)
+        textPaint.textAlign = Paint.Align.CENTER
+        val entry = selected
+        textPaint.textSize = 76f * unit
+        textPaint.color = 0xFFFFE24A.toInt()
+        canvas.drawText("RÉCORDS", vpX, height * 0.20f, textPaint)
+        textPaint.textSize = 36f * unit
+        textPaint.color = 0xCC22E7FF.toInt()
+        canvas.drawText(entry?.title ?: "", vpX, height * 0.26f, textPaint)
+
+        val rows = records[entry?.title] ?: emptyList()
+        if (rows.isEmpty()) {
+            textPaint.textSize = 34f * unit
+            textPaint.color = 0x99FFFFFF.toInt()
+            canvas.drawText("Nadie jugó todavía. Sé el primero.", vpX, height * 0.45f, textPaint)
+        } else {
+            var y = height * 0.36f
+            for ((i, row) in rows.take(5).withIndex()) {
+                textPaint.textAlign = Paint.Align.LEFT
+                textPaint.textSize = 44f * unit
+                textPaint.color = if (i == 0) 0xFFFFE24A.toInt() else 0xDDFFFFFF.toInt()
+                canvas.drawText("${i + 1}.  ${row.first}", width * 0.22f, y, textPaint)
+                textPaint.textAlign = Paint.Align.RIGHT
+                canvas.drawText("${row.second}", width * 0.78f, y, textPaint)
+                y += 66f * unit
+            }
+            textPaint.textAlign = Paint.Align.CENTER
+        }
+        textPaint.textSize = 30f * unit
+        textPaint.color = 0x99FFFFFF.toInt()
+        canvas.drawText("OK o ATRÁS para volver", vpX, height * 0.86f, textPaint)
+    }
+
+    private fun wrap(text: String, width: Int): List<String> {
+        val out = ArrayList<String>(2)
+        var line = StringBuilder()
+        for (word in text.split(' ')) {
+            if (line.length + word.length + 1 > width) {
+                out.add(line.toString())
+                line = StringBuilder()
+            }
+            if (line.isNotEmpty()) line.append(' ')
+            line.append(word)
+        }
+        if (line.isNotEmpty()) out.add(line.toString())
+        return out
+    }
+
     /** Studio mark, plus whatever short note the remote just triggered. */
     private fun drawBrand(canvas: Canvas, now: Long) {
         textPaint.textAlign = Paint.Align.RIGHT
@@ -1273,9 +1593,20 @@ class GameView(context: Context) : View(context) {
 
         textPaint.textSize = 96f * unit
         textPaint.color = 0xFF7CFF4A.toInt()
-        canvas.drawText(if (demoMode) "MODO DEMO" else "¡LISTO!", vpX, height * 0.25f, textPaint)
+        val heading = when {
+            demoMode -> "MODO DEMO"
+            selected?.duel == true -> "TURNO DEL JUGADOR ${duelTurn + 1}"
+            else -> selected?.title ?: "¡LISTO!"
+        }
+        canvas.drawText(heading, vpX, height * 0.25f, textPaint)
 
-        val lines = listOf(
+        val lines = if (isMaze) listOf(
+            0xFF7CFF4A.toInt() to "MARCHÁ EN EL LUGAR y tu personaje camina",
+            0xFF22E7FF.toInt() to "GIRÁ EL CUERPO y él gira para ese lado",
+            0xFFFF2E88.toInt() to "PIÑA para dejar una bomba",
+            0xFFFFB020.toInt() to "SALTÁ para frenar en seco",
+            0xFFFF3B3B.toInt() to "No te quedes cerca de tu propia bomba",
+        ) else listOf(
             0xFFFF2E88.toInt() to "SALTÁ la barra de abajo",
             0xFF22E7FF.toInt() to "AGACHATE cuando venga la viga",
             0xFFFFB020.toInt() to "MOVETE al costado que dice la flecha",
@@ -1323,35 +1654,103 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawGameOver(canvas: Canvas) {
-        panel(canvas, height * 0.14f, height * 0.86f, 0.14f)
+        panel(canvas, height * 0.10f, height * 0.90f, 0.12f)
         textPaint.textAlign = Paint.Align.CENTER
+        val entry = selected
+        val duel = entry?.duel == true && duelScores[0] >= 0 && duelScores[1] >= 0
+
+        if (duel) {
+            drawDuelResult(canvas)
+            return
+        }
+
         val stats = engine.stats
+        val maze = isMaze
+        val score = if (maze) this.maze.score else engine.score
 
-        textPaint.textSize = 110f * unit
+        textPaint.textSize = 88f * unit
         textPaint.color = COLOR_MISS
-        canvas.drawText("SE TERMINÓ", vpX, height * 0.28f, textPaint)
+        canvas.drawText("SE TERMINÓ", vpX, height * 0.22f, textPaint)
 
-        textPaint.textSize = 150f * unit
+        // medal: the thing you come back to beat
+        medal?.let { m ->
+            val r = 78f * unit
+            val cx = vpX
+            val cy = height * 0.36f
+            fill.shader = null
+            fill.color = withAlpha(m.color, 45)
+            canvas.drawCircle(cx, cy, r * 1.35f, fill)
+            stroke.shader = null
+            stroke.strokeWidth = 8f * unit
+            stroke.color = m.color
+            canvas.drawCircle(cx, cy, r, stroke)
+            textPaint.textSize = 96f * unit
+            textPaint.color = m.color
+            canvas.drawText(m.label, cx, cy + 34f * unit, textPaint)
+        }
+
+        textPaint.textSize = 120f * unit
         textPaint.color = Color.WHITE
-        canvas.drawText("${engine.score}", vpX, height * 0.45f, textPaint)
+        canvas.drawText("$score", vpX, height * 0.56f, textPaint)
 
-        textPaint.textSize = 38f * unit
+        textPaint.textSize = 34f * unit
         textPaint.color = 0xCCFFFFFF.toInt()
         canvas.drawText(
-            "PERFECTOS ${stats.perfect}   ·   BIEN ${stats.good}   ·   ERRADOS ${stats.missed}" +
-                "   ·   MEJOR COMBO ${stats.bestCombo}",
-            vpX,
-            height * 0.54f,
-            textPaint,
+            if (maze) {
+                "NIVEL ${this.maze.level}   ·   $playerName"
+            } else {
+                "PERFECTOS ${stats.perfect}   ·   BIEN ${stats.good}   ·   ERRADOS ${stats.missed}" +
+                    "   ·   MEJOR COMBO ${stats.bestCombo}"
+            },
+            vpX, height * 0.64f, textPaint,
         )
 
-        textPaint.textSize = 44f * unit
+        val best = records[entry?.title]?.firstOrNull()
+        textPaint.textSize = 38f * unit
         textPaint.color = 0xFFFFE24A.toInt()
-        canvas.drawText("RÉCORD ${engine.highScore}", vpX, height * 0.64f, textPaint)
+        canvas.drawText(
+            if (best != null && best.second <= score) "¡RÉCORD NUEVO!" else "RÉCORD ${best?.second ?: score} · ${best?.first ?: playerName}",
+            vpX, height * 0.72f, textPaint,
+        )
 
-        textPaint.textSize = 40f * unit
+        textPaint.textSize = 34f * unit
         textPaint.color = 0xFF7CFF4A.toInt()
-        canvas.drawText("Levantá las manos o apretá OK para jugar de nuevo", vpX, height * 0.76f, textPaint)
+        canvas.drawText("Manos arriba u OK para volver al menú   ·   ▼ récords", vpX, height * 0.82f, textPaint)
+    }
+
+    private fun drawDuelResult(canvas: Canvas) {
+        textPaint.textSize = 84f * unit
+        textPaint.color = 0xFFFFE24A.toInt()
+        canvas.drawText("DUELO", vpX, height * 0.22f, textPaint)
+
+        val winner = when {
+            duelScores[0] > duelScores[1] -> 0
+            duelScores[1] > duelScores[0] -> 1
+            else -> -1
+        }
+        for (player in 0..1) {
+            val x = if (player == 0) vpX - width * 0.17f else vpX + width * 0.17f
+            val isWinner = winner == player
+            textPaint.textSize = 40f * unit
+            textPaint.color = if (isWinner) 0xFF7CFF4A.toInt() else 0x99FFFFFF.toInt()
+            canvas.drawText("JUGADOR ${player + 1}", x, height * 0.36f, textPaint)
+            textPaint.textSize = (if (isWinner) 108f else 84f) * unit
+            textPaint.color = if (isWinner) Color.WHITE else 0xAAFFFFFF.toInt()
+            canvas.drawText("${duelScores[player]}", x, height * 0.50f, textPaint)
+            if (isWinner) {
+                textPaint.textSize = 44f * unit
+                textPaint.color = 0xFFFFE24A.toInt()
+                canvas.drawText("¡GANA!", x, height * 0.60f, textPaint)
+            }
+        }
+        if (winner < 0) {
+            textPaint.textSize = 48f * unit
+            textPaint.color = 0xFFFFE24A.toInt()
+            canvas.drawText("EMPATE", vpX, height * 0.62f, textPaint)
+        }
+        textPaint.textSize = 34f * unit
+        textPaint.color = 0xFF7CFF4A.toInt()
+        canvas.drawText("OK para volver al menú", vpX, height * 0.80f, textPaint)
     }
 
     // ---------------------------------------------------------------- helpers
@@ -1365,6 +1764,9 @@ class GameView(context: Context) : View(context) {
         PlayerAction.PUNCH_RIGHT -> "¡PIÑA DER!"
         PlayerAction.ONE_LEG -> "¡UN PIE!"
         PlayerAction.HANDS_UP -> "¡MANOS ARRIBA!"
+        PlayerAction.TURN_LEFT -> "↰ GIRÁS"
+        PlayerAction.TURN_RIGHT -> "↱ GIRÁS"
+        PlayerAction.STEP -> "PASO"
     }
 
     private fun withAlpha(color: Int, alpha: Int): Int =

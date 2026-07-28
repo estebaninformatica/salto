@@ -219,6 +219,9 @@ class PhoneActivity : AppCompatActivity() {
         PlayerAction.PUNCH_RIGHT -> "¡PIÑA DER!"
         PlayerAction.ONE_LEG -> "¡UN PIE!"
         PlayerAction.HANDS_UP -> "¡MANOS ARRIBA!"
+        PlayerAction.TURN_LEFT -> "↰ GIRÁS"
+        PlayerAction.TURN_RIGHT -> "↱ GIRÁS"
+        PlayerAction.STEP -> "PASO"
     }
 
     // ------------------------------------------------------------------ pairing

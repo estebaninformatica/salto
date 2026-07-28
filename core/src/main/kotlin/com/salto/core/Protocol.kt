@@ -68,6 +68,8 @@ data class Hello(
     val code: String,
     val device: String = "celular",
     val protocol: Int = Wire.PROTOCOL,
+    /** What to call this player on the records board. */
+    val player: String = "",
 ) : Msg
 
 /** Body tracking frame: packed landmarks plus the derived body state. */

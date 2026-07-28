@@ -63,7 +63,7 @@ function connect(code) {
   setStatus('Conectando con la tele…', 'wait');
   socket = new WebSocket(proto + '//' + location.host + '/ws');
 
-  socket.onopen = () => send({ t: 'hello', code, device: deviceName(), protocol: 3 });
+  socket.onopen = () => send({ t: 'hello', code, device: deviceName(), protocol: 3, player: playerName() });
 
   socket.onmessage = (event) => {
     let msg;
@@ -116,6 +116,17 @@ function linkBehind(limit = BUFFER_LIMIT) {
 // Chrome freezes the device model in its user agent, so there is nothing useful to read: the TV
 // just shows that this player came in through the browser.
 const deviceName = () => 'navegador (web)';
+
+/** Asked once, kept on the phone: it is what shows up on the records board. */
+function playerName() {
+  let name = localStorage.getItem('salto.name');
+  if (!name) {
+    const typed = (prompt('¿Cómo te anotamos en los récords?', '') || '').trim();
+    name = (typed || 'JUGADOR').toUpperCase().slice(0, 10);
+    localStorage.setItem('salto.name', name);
+  }
+  return name;
+}
 
 function showFeedback(msg) {
   const colors = {

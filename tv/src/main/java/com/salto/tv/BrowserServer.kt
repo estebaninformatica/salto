@@ -126,7 +126,7 @@ class BrowserServer(
                 }
                 phone = session
                 session.post(Welcome("web-${SystemClock.uptimeMillis().toString(16).takeLast(6)}", tvName))
-                onEvent(LinkEvent.Paired(msg.device.ifBlank { "navegador" }))
+                onEvent(LinkEvent.Paired(msg.device.ifBlank { "navegador" }, msg.player))
             }
             is PoseMsg -> if (session == phone) {
                 val incoming = msg.snapshot()

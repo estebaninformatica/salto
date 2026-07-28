@@ -26,7 +26,7 @@ import java.util.UUID
 
 /** What the phone did, as far as the TV is concerned. */
 sealed interface LinkEvent {
-    data class Paired(val device: String) : LinkEvent
+    data class Paired(val device: String, val player: String = "") : LinkEvent
     data class Dropped(val reason: String) : LinkEvent
     data class WrongCode(val tried: String) : LinkEvent
     data class Action(val event: ActionEvent) : LinkEvent
@@ -122,7 +122,7 @@ class GameServer(
         }
         phone = conn
         conn.trySend(Welcome(UUID.randomUUID().toString().take(8), tvName))
-        onEvent(LinkEvent.Paired(hello.device))
+        onEvent(LinkEvent.Paired(hello.device, hello.player))
     }
 
     /** Fire-and-forget send to the paired phone. */
