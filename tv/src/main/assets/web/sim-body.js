@@ -63,12 +63,20 @@ export function syntheticBody(kind, amp) {
   return b;
 }
 
+/**
+ * The points the game actually reads — head, arms, hips, legs, feet. Mirrors
+ * com.salto.core.PoseCodec.ESSENTIAL. Eyes, ears, mouth, knuckles and heels are never looked at,
+ * and leaving them out cuts what the phone has to encode and push by more than half. On a modest
+ * phone that is the difference between the control feeling immediate and feeling like a delay.
+ */
+export const ESSENTIAL = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 31, 32];
+
 /** Packs landmarks the way com.salto.core.PoseCodec expects: x, y, visibility, x mirrored. */
-export function packPose(pose) {
-  const lm = new Array(LANDMARKS * 3);
+export function packPose(pose, indices = ESSENTIAL) {
+  const lm = new Array(indices.length * 3);
   const round = (v, f) => Math.round(v * f) / f;
-  for (let i = 0; i < LANDMARKS; i++) {
-    const p = pose[i];
+  for (let i = 0; i < indices.length; i++) {
+    const p = pose[indices[i]];
     if (!p) { lm[i * 3] = 0; lm[i * 3 + 1] = 0; lm[i * 3 + 2] = 0; continue; }
     lm[i * 3] = round(1 - p.x, 1000);
     lm[i * 3 + 1] = round(p.y, 1000);

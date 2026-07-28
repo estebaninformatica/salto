@@ -1,5 +1,5 @@
 import { FilesetResolver, PoseLandmarker } from './mp/vision_bundle.mjs';
-import { syntheticBody, packPose, LANDMARKS, MOVES } from './sim-body.js';
+import { syntheticBody, packPose, ESSENTIAL, MOVES } from './sim-body.js';
 
 /**
  * Browser client: the phone becomes the body sensor without installing anything.
@@ -21,8 +21,16 @@ const ui = {
 const params = new URLSearchParams(location.search);
 const SIMULATE = params.get('sim') === '1';
 const POSE_HZ = 25;
-const PREVIEW_MS = 150;      // ~7 cuadros por segundo alcanzan para el recuadro de la tele
-const PREVIEW_MAX_SIDE = 220;
+const PREVIEW_MS = 100;          // el recuadro de la tele, a ~10 por segundo
+const PREVIEW_MAX_SIDE = 168;    // más chico = encodear más rápido en el teléfono
+const PREVIEW_QUALITY = 0.35;
+/**
+ * Above this many bytes waiting in the socket the link is behind, and anything else we push just
+ * arrives later. Body frames and the thumbnail are both droppable — the freshest frame is what
+ * matters — so under pressure we stop sending instead of queueing.
+ */
+const BUFFER_LIMIT = 24 * 1024;
+const PREVIEW_BUFFER_LIMIT = 8 * 1024;
 
 // Bones, mirroring com.salto.core.Lm.BONES so the phone draws the same figure as the TV.
 const BONES = [
@@ -38,7 +46,9 @@ let running = false;
 let lastSent = 0;
 let lastPreview = 0;
 let feedbackTimer = 0;
+let previewBusy = false;
 const previewCanvas = document.createElement('canvas');
+const perf = { frames: 0, dropped: 0, detectMs: 0, since: 0, fps: 0 };
 
 function setStatus(text, kind) {
   ui.status.textContent = text;
@@ -96,6 +106,11 @@ function connect(code) {
 
 function send(obj) {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj));
+}
+
+/** True when the socket is still chewing on what we already gave it. */
+function linkBehind(limit = BUFFER_LIMIT) {
+  return !socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > limit;
 }
 
 // Chrome freezes the device model in its user agent, so there is nothing useful to read: the TV
@@ -172,15 +187,23 @@ function detectLoop() {
   const ctx = canvas.getContext('2d');
   let lastVideoTime = -1;
 
+  const useVideoCallback = typeof ui.video.requestVideoFrameCallback === 'function';
+  const schedule = (fn) => {
+    if (useVideoCallback) ui.video.requestVideoFrameCallback(() => fn());
+    else requestAnimationFrame(fn);
+  };
+
   const step = () => {
     if (!running) return;
     const video = ui.video;
     if (landmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
       let result = null;
+      const t0 = performance.now();
       try {
-        result = landmarker.detectForVideo(video, performance.now());
+        result = landmarker.detectForVideo(video, t0);
       } catch (_) { /* a dropped frame is not worth stopping for */ }
+      trackPerf(performance.now() - t0);
       const pose = result && result.landmarks && result.landmarks[0];
       if (pose) {
         shipPose(pose);
@@ -190,9 +213,9 @@ function detectLoop() {
       }
       shipPreview();
     }
-    requestAnimationFrame(step);
+    schedule(step);
   };
-  requestAnimationFrame(step);
+  schedule(step);
 }
 
 /**
@@ -203,8 +226,10 @@ function shipPose(pose) {
   const now = performance.now();
   if (now - lastSent < 1000 / POSE_HZ) return;
   lastSent = now;
-  // No body state: the TV detects the moves with the shared engine.
-  send({ t: 'pose', ts: Math.round(now), lm: packPose(pose) });
+  if (linkBehind()) { perf.dropped++; return; }
+  // Only the points the game reads, and no body state: the TV detects the moves with the shared
+  // engine, so this frame is the whole control channel.
+  send({ t: 'pose', ts: Math.round(now), lm: packPose(pose), idx: ESSENTIAL });
   updateMeters(pose);
 }
 
@@ -213,7 +238,10 @@ function shipPose(pose) {
  * Binary frames on the same socket; dropped silently if the link is busy.
  */
 function shipPreview() {
-  if (!paired || SIMULATE) return;
+  if (!paired || SIMULATE || previewBusy) return;
+  // The thumbnail is the first thing to go when the link is tight: it is nice to have, the body
+  // frames are the game.
+  if (linkBehind(PREVIEW_BUFFER_LIMIT)) return;
   const now = performance.now();
   if (now - lastPreview < PREVIEW_MS) return;
   const video = ui.video;
@@ -233,9 +261,11 @@ function shipPreview() {
   ctx.scale(-1, 1); // mirrored, like the phone preview and the native app
   ctx.drawImage(video, 0, 0, w, h);
   ctx.restore();
+  previewBusy = true;
   previewCanvas.toBlob((blob) => {
-    if (blob && socket && socket.readyState === WebSocket.OPEN) socket.send(blob);
-  }, 'image/jpeg', 0.4);
+    previewBusy = false;
+    if (blob && !linkBehind(PREVIEW_BUFFER_LIMIT)) socket.send(blob);
+  }, 'image/jpeg', PREVIEW_QUALITY);
 }
 
 function draw(ctx, canvas, pose) {
@@ -308,6 +338,21 @@ function bar(el, value, color) {
   const v = Math.max(0, Math.min(1, value || 0));
   el.style.setProperty('--v', (v * 100).toFixed(0) + '%');
   el.style.setProperty('--c', color);
+}
+
+/** Shown in the header: what this phone is really managing, and what the link is dropping. */
+function trackPerf(detectMs) {
+  perf.frames++;
+  perf.detectMs += detectMs;
+  const now = performance.now();
+  if (perf.since === 0) perf.since = now;
+  if (now - perf.since < 1000) return;
+  perf.fps = Math.round((perf.frames * 1000) / (now - perf.since));
+  const avg = Math.round(perf.detectMs / Math.max(1, perf.frames));
+  ui.score.textContent = `${perf.fps} fps · ${avg} ms` + (perf.dropped ? ` · ${perf.dropped}↓` : '');
+  perf.frames = 0;
+  perf.detectMs = 0;
+  perf.since = now;
 }
 
 async function keepAwake() {

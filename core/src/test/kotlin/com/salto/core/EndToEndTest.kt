@@ -92,7 +92,7 @@ class EndToEndTest {
             pattern = listOf(
                 ObstacleKind.LOW_BAR,
                 ObstacleKind.HIGH_BAR,
-                ObstacleKind.CRATE,
+                ObstacleKind.FRUIT,
                 ObstacleKind.WALL_LEFT,
                 ObstacleKind.LASER,
             ),

@@ -210,6 +210,11 @@ class VirtualPlayer(private val skill: Float = 0.95f, seed: Long = 3L) {
             // Pick the next obstacle whose move should start about now.
             for (ob in obstacles) {
                 if (ob.id in handled || ob.resolved) continue
+                // Bombs are cleared by doing nothing at all: the demo has to know that too.
+                if (ob.kind.avoid) {
+                    handled.add(ob.id)
+                    continue
+                }
                 val act = ob.kind.accepts.first()
                 val dur = MoveScript.durationMs(act)
                 val startAt = ob.arriveMs - (dur * MoveScript.peakFraction(act)).toLong()

@@ -103,6 +103,11 @@ class GameView(context: Context) : View(context) {
     )
 
     private val particles = ArrayList<Particle>(256)
+    private val popups = ArrayList<Popup>(16)
+    private val skyStars = ArrayList<FloatArray>(70)
+    private var ridge: Path? = null
+    private class Popup(val text: String, val x: Float, var y: Float, var life: Float, val color: Int)
+
     private val rng = Random(42)
     private var shake = 0f
     private var flash = 0f
@@ -114,6 +119,8 @@ class GameView(context: Context) : View(context) {
     private var countdownEndsAt = 0L
     private var lastCountdownShown = -1
     private var lastFrameMs = 0L
+    private var note: String? = null
+    private var noteAtMs = 0L
     private var qrCache: Bitmap? = null
     private var qrCacheFor: String = ""
 
@@ -216,6 +223,13 @@ class GameView(context: Context) : View(context) {
     }
 
     /** OK / Enter on the remote. */
+    /** Corner note for things like the music toggle. */
+    fun flashNote(text: String) {
+        note = text
+        noteAtMs = SystemClock.elapsedRealtime()
+        invalidate()
+    }
+
     fun onConfirm() {
         when (screen) {
             Screen.PAIRING -> startDemo()
@@ -324,6 +338,7 @@ class GameView(context: Context) : View(context) {
 
         // Drawn last so the live thumbnail of the player stays visible over the menus.
         drawCameraPip(canvas, now)
+        drawBrand(canvas, now)
 
         if (flash > 0.01f) {
             fill.shader = null
@@ -355,13 +370,29 @@ class GameView(context: Context) : View(context) {
         for (event in events) when (event) {
             is GameEvent.Cleared -> {
                 val perfect = event.rating == Rating.PERFECT
-                judgment = if (perfect) "¡PERFECTO!" else "¡BIEN!"
-                judgmentColor = if (perfect) COLOR_PERFECT else COLOR_GOOD
+                val kind = event.obstacle.kind
+                judgment = when {
+                    kind == ObstacleKind.STAR -> "¡ESTRELLA!"
+                    kind.avoid -> "¡BIEN ESQUIVADA!"
+                    perfect -> "¡PERFECTO!"
+                    else -> "¡BIEN!"
+                }
+                judgmentColor = when {
+                    kind == ObstacleKind.STAR -> COLOR_LEVEL
+                    perfect -> COLOR_PERFECT
+                    else -> COLOR_GOOD
+                }
                 judgmentAtMs = now
                 comboPop = 1f
                 flash = if (perfect) 0.55f else 0.25f
                 flashColor = judgmentColor
-                burst(event.obstacle, if (perfect) 34 else 16, judgmentColor)
+                val splash = when {
+                    kind == ObstacleKind.STAR -> COLOR_LEVEL
+                    kind.isPunchTarget -> fruitPalette(event.obstacle.id).first
+                    else -> judgmentColor
+                }
+                burst(event.obstacle, if (kind == ObstacleKind.STAR) 48 else if (perfect) 34 else 16, splash)
+                popup(event.obstacle, "+${event.points}", judgmentColor)
                 onSound?.invoke(if (perfect) Sfx.Kind.PERFECT else Sfx.Kind.GOOD)
                 onFeedback?.invoke(
                     FeedbackMsg(
@@ -373,13 +404,15 @@ class GameView(context: Context) : View(context) {
                 )
             }
             is GameEvent.Missed -> {
-                judgment = "¡TE DIO!"
+                val exploded = event.obstacle.kind.avoid
+                judgment = if (exploded) "¡BOOM!" else "¡TE DIO!"
                 judgmentColor = COLOR_MISS
                 judgmentAtMs = now
-                shake = 1f
-                flash = 0.7f
+                shake = if (exploded) 1.6f else 1f
+                flash = if (exploded) 1f else 0.7f
                 flashColor = COLOR_MISS
-                burst(event.obstacle, 22, COLOR_MISS)
+                burst(event.obstacle, if (exploded) 46 else 22, COLOR_MISS)
+                if (exploded) burst(event.obstacle, 20, 0xFFFFB020.toInt())
                 onSound?.invoke(Sfx.Kind.MISS)
                 onFeedback?.invoke(FeedbackMsg(FeedbackMsg.MISS, "¡TE DIO!", 0, 0))
             }
@@ -403,10 +436,24 @@ class GameView(context: Context) : View(context) {
         }
     }
 
+    private fun popup(obstacle: Obstacle, text: String, color: Int) {
+        val p = obstacle.progress(SystemClock.elapsedRealtime()).coerceIn(0f, 1.2f)
+        val pos = project(laneOf(obstacle.kind, obstacle.id), heightOf(obstacle.kind), p)
+        popups.add(Popup(text, pos[0], pos[1], 1f, color))
+        if (popups.size > 12) popups.removeAt(0)
+    }
+
     private fun stepEffects(dt: Float) {
         shake = (shake - dt * 3.2f).coerceAtLeast(0f)
         flash = (flash - dt * 2.6f).coerceAtLeast(0f)
         comboPop = (comboPop - dt * 2.4f).coerceAtLeast(0f)
+        val fading = popups.iterator()
+        while (fading.hasNext()) {
+            val p = fading.next()
+            p.y -= dt * 110f * unit
+            p.life -= dt * 0.9f
+            if (p.life <= 0f) fading.remove()
+        }
         val it = particles.iterator()
         while (it.hasNext()) {
             val p = it.next()
@@ -420,7 +467,7 @@ class GameView(context: Context) : View(context) {
 
     private fun burst(obstacle: Obstacle, count: Int, color: Int) {
         val p = obstacle.progress(SystemClock.elapsedRealtime()).coerceIn(0f, 1.2f)
-        val pos = project(laneOf(obstacle.kind), heightOf(obstacle.kind), p)
+        val pos = project(laneOf(obstacle.kind, obstacle.id), heightOf(obstacle.kind), p)
         repeat(count) {
             val angle = rng.nextFloat() * 6.2832f
             val speed = (180f + rng.nextFloat() * 620f) * unit
@@ -452,9 +499,14 @@ class GameView(context: Context) : View(context) {
 
     private fun perspective(depth: Float): Float = 0.10f + 0.90f * depth.coerceIn(0f, 1.4f).pow(2.1f)
 
-    private fun laneOf(kind: ObstacleKind): Float = when (kind.visual) {
-        2 -> -0.62f
-        3 -> 0.62f
+    private fun laneOf(kind: ObstacleKind, id: Long = 0L): Float = when (kind) {
+        ObstacleKind.WALL_LEFT -> -0.62f
+        ObstacleKind.WALL_RIGHT -> 0.62f
+        ObstacleKind.FRUIT_LEFT -> -0.34f
+        ObstacleKind.FRUIT_RIGHT -> 0.34f
+        // Off the centre line, alternating: a fruit dead ahead lands on the avatar's head and you
+        // cannot read it until it is on top of you.
+        ObstacleKind.FRUIT, ObstacleKind.BOMB -> if (id % 2L == 0L) -0.22f else 0.22f
         else -> 0f
     }
 
@@ -462,8 +514,10 @@ class GameView(context: Context) : View(context) {
     private fun heightOf(kind: ObstacleKind): Float = when (kind) {
         ObstacleKind.LOW_BAR -> 0.22f   // knee high: you have to jump
         ObstacleKind.HIGH_BAR -> 0.95f  // just over the head: you have to duck
-        ObstacleKind.CRATE -> 0.66f     // chest high: you have to punch it
-        ObstacleKind.LASER -> 0.05f     // sweeping the floor: stand on one leg
+        ObstacleKind.FRUIT, ObstacleKind.FRUIT_LEFT, ObstacleKind.FRUIT_RIGHT -> 0.62f
+        ObstacleKind.BOMB -> 0.58f
+        ObstacleKind.STAR -> 1.16f      // above the head: both hands up
+        ObstacleKind.LASER -> 0.05f
         ObstacleKind.WALL_LEFT, ObstacleKind.WALL_RIGHT -> 0.50f
     }
 
@@ -471,8 +525,18 @@ class GameView(context: Context) : View(context) {
         ObstacleKind.LOW_BAR -> 0xFFFF2E88.toInt()
         ObstacleKind.HIGH_BAR -> 0xFF22E7FF.toInt()
         ObstacleKind.WALL_LEFT, ObstacleKind.WALL_RIGHT -> 0xFFFFB020.toInt()
-        ObstacleKind.CRATE -> 0xFF7CFF4A.toInt()
+        ObstacleKind.FRUIT, ObstacleKind.FRUIT_LEFT, ObstacleKind.FRUIT_RIGHT -> 0xFF7CFF4A.toInt()
+        ObstacleKind.BOMB -> 0xFFFF3B3B.toInt()
+        ObstacleKind.STAR -> 0xFFFFE24A.toInt()
         ObstacleKind.LASER -> 0xFFFF3B3B.toInt()
+    }
+
+    /** Watermelon, orange, lemon, grape: picked by id so a fruit keeps its colour as it flies. */
+    private fun fruitPalette(id: Long): Pair<Int, Int> = when ((id % 4L).toInt()) {
+        0 -> 0xFFFF4D6D.toInt() to 0xFF7CFF4A.toInt()
+        1 -> 0xFFFF9F1C.toInt() to 0xFFFFD166.toInt()
+        2 -> 0xFFC8FF4A.toInt() to 0xFF7CFF4A.toInt()
+        else -> 0xFFB07CFF.toInt() to 0xFFE0C3FF.toInt()
     }
 
     // ---------------------------------------------------------------- world
@@ -480,12 +544,7 @@ class GameView(context: Context) : View(context) {
     private fun drawWorld(canvas: Canvas, now: Long) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
-        // sun
-        fill.shader = null
-        fill.color = 0x33FF2E88
-        canvas.drawCircle(vpX, horizonY - 40f * unit, 150f * unit, fill)
-        fill.color = 0x22FFB020
-        canvas.drawCircle(vpX, horizonY - 40f * unit, 220f * unit, fill)
+        drawSky(canvas, now)
 
         // horizon glow
         stroke.shader = null
@@ -529,6 +588,61 @@ class GameView(context: Context) : View(context) {
      * Obstacles further away than the player are drawn behind their body, and the ones already
      * sweeping past them in front, so a bar you failed to jump visibly hits you.
      */
+    /** Star field, moon and a ridge on the horizon: depth for free, drawn once per frame. */
+    private fun drawSky(canvas: Canvas, now: Long) {
+        if (skyStars.isEmpty()) {
+            val seeded = Random(99)
+            repeat(70) {
+                skyStars.add(
+                    floatArrayOf(
+                        seeded.nextFloat(),
+                        seeded.nextFloat() * 0.85f,
+                        0.6f + seeded.nextFloat() * 1.9f,
+                        seeded.nextFloat() * 6.28f,
+                    ),
+                )
+            }
+        }
+        fill.shader = null
+        for (star in skyStars) {
+            val twinkle = 0.55f + 0.45f * sin(now / 900.0 + star[3]).toFloat()
+            fill.color = withAlpha(Color.WHITE, (110 * twinkle).toInt())
+            canvas.drawCircle(star[0] * width, star[1] * horizonY, star[2] * unit, fill)
+        }
+
+        // moon
+        fill.color = 0x22FFE24A
+        canvas.drawCircle(width * 0.78f, horizonY * 0.34f, 120f * unit, fill)
+        fill.color = 0xCCFFF3C4.toInt()
+        canvas.drawCircle(width * 0.78f, horizonY * 0.34f, 52f * unit, fill)
+        fill.color = 0xFF120A2A.toInt()
+        canvas.drawCircle(width * 0.80f, horizonY * 0.32f, 44f * unit, fill)
+
+        // the big sun-glow behind the corridor, kept from the original look
+        fill.color = 0x33FF2E88
+        canvas.drawCircle(vpX, horizonY - 40f * unit, 150f * unit, fill)
+        fill.color = 0x22FFB020
+        canvas.drawCircle(vpX, horizonY - 40f * unit, 220f * unit, fill)
+
+        // ridge line
+        if (ridge == null) {
+            val path = Path()
+            val peaks = 9
+            path.moveTo(0f, horizonY)
+            val seeded = Random(7)
+            for (i in 0..peaks) {
+                val x = width * i / peaks.toFloat()
+                val h = (0.10f + seeded.nextFloat() * 0.22f) * horizonY
+                path.lineTo(x - width / (peaks * 2f), horizonY - h)
+                path.lineTo(x, horizonY)
+            }
+            path.lineTo(width.toFloat(), horizonY)
+            ridge = path
+        }
+        fill.color = 0xFF160A33.toInt()
+        ridge?.let { canvas.drawPath(it, fill) }
+    }
+
     private fun drawObstacles(canvas: Canvas, now: Long, inFront: Boolean) {
         val list = engine.obstacles.sortedBy { it.progress(now) }
         for (obstacle in list) {
@@ -547,7 +661,7 @@ class GameView(context: Context) : View(context) {
     private fun drawObstacle(canvas: Canvas, obstacle: Obstacle, depth: Float, now: Long) {
         val kind = obstacle.kind
         val base = colorOf(kind)
-        val pos = project(laneOf(kind), heightOf(kind), depth)
+        val pos = project(laneOf(kind, obstacle.id), heightOf(kind), depth)
         val s = pos[2]
         val alpha = (255 * min(1f, depth * 3.4f)).toInt().coerceIn(0, 255)
         val hitGlow = if (obstacle.resolved && obstacle.rating != Rating.MISS) {
@@ -559,7 +673,6 @@ class GameView(context: Context) : View(context) {
                 val halfW = width * 0.30f * s
                 val h = 46f * unit * s
                 glowRect(canvas, pos[0] - halfW, pos[1] - h, pos[0] + halfW, pos[1] + h * 0.4f, base, alpha, s)
-                // little spikes so it reads as "jump me"
                 stroke.color = withAlpha(base, alpha)
                 stroke.strokeWidth = 5f * unit * s
                 var x = pos[0] - halfW
@@ -581,7 +694,6 @@ class GameView(context: Context) : View(context) {
                 val halfW = width * 0.17f * s
                 val halfH = height * 0.30f * s
                 glowRect(canvas, pos[0] - halfW, pos[1] - halfH, pos[0] + halfW, pos[1] + halfH, base, alpha, s)
-                // arrow pointing where to go
                 val dir = if (kind == ObstacleKind.WALL_LEFT) 1f else -1f
                 stroke.color = withAlpha(Color.WHITE, alpha)
                 stroke.strokeWidth = 8f * unit * s
@@ -590,18 +702,12 @@ class GameView(context: Context) : View(context) {
                 canvas.drawLine(cx + dir * 30f * unit * s, pos[1], cx, pos[1] - 26f * unit * s, stroke)
                 canvas.drawLine(cx + dir * 30f * unit * s, pos[1], cx, pos[1] + 26f * unit * s, stroke)
             }
-            ObstacleKind.CRATE -> {
-                val half = 92f * unit * s
-                glowRect(canvas, pos[0] - half, pos[1] - half, pos[0] + half, pos[1] + half, base, alpha, s)
-                stroke.color = withAlpha(Color.WHITE, (alpha * 0.85f).toInt())
-                stroke.strokeWidth = 5f * unit * s
-                canvas.drawCircle(pos[0], pos[1], half * 0.45f, stroke)
-                canvas.drawLine(pos[0] - half * 0.7f, pos[1], pos[0] + half * 0.7f, pos[1], stroke)
-                canvas.drawLine(pos[0], pos[1] - half * 0.7f, pos[0], pos[1] + half * 0.7f, stroke)
-            }
+            ObstacleKind.FRUIT, ObstacleKind.FRUIT_LEFT, ObstacleKind.FRUIT_RIGHT ->
+                drawFruit(canvas, obstacle, pos, s, alpha, now)
+            ObstacleKind.BOMB -> drawBomb(canvas, pos, s, alpha, now)
+            ObstacleKind.STAR -> drawStar(canvas, pos, s, alpha, now)
             ObstacleKind.LASER -> {
                 val halfW = width * 0.42f * s
-                stroke.color = withAlpha(base, alpha)
                 for (i in 3 downTo 1) {
                     stroke.strokeWidth = i * 12f * unit * s
                     stroke.color = withAlpha(base, (alpha / (i * 1.6f)).toInt())
@@ -623,11 +729,113 @@ class GameView(context: Context) : View(context) {
         if (!obstacle.resolved && depth > 0.42f) {
             val a = ((depth - 0.42f) / 0.35f).coerceIn(0f, 1f)
             textPaint.textSize = (52f + 46f * a) * unit
-            textPaint.color = withAlpha(base, (a * 255).toInt())
+            textPaint.color = withAlpha(if (kind.avoid) COLOR_MISS else base, (a * 255).toInt())
             // Kept in its own band: above the body, below where the PERFECTO/TE DIO verdict lands.
             val callY = (pos[1] - 150f * unit * s - 30f * unit).coerceIn(height * 0.36f, height * 0.44f)
             canvas.drawText(kind.call, pos[0], callY, textPaint)
         }
+    }
+
+    /** A piece of fruit: body, shading, shine and a leaf. Reads as "hit me" from across the room. */
+    private fun drawFruit(canvas: Canvas, obstacle: Obstacle, pos: FloatArray, s: Float, alpha: Int, now: Long) {
+        val (skin, leaf) = fruitPalette(obstacle.id)
+        val r = 92f * unit * s
+        val wobble = sin(now / 260.0 + obstacle.id).toFloat() * 4f * unit * s
+        val cx = pos[0]
+        val cy = pos[1] + wobble
+
+        fill.shader = null
+        fill.color = withAlpha(skin, (alpha * 0.30f).toInt())
+        canvas.drawCircle(cx, cy, r * 1.45f, fill)
+        fill.color = withAlpha(skin, alpha)
+        canvas.drawCircle(cx, cy, r, fill)
+        // darker underside, then the shine on the upper left
+        fill.color = withAlpha(0xFF000000.toInt(), (alpha * 0.22f).toInt())
+        canvas.drawCircle(cx + r * 0.18f, cy + r * 0.22f, r * 0.82f, fill)
+        fill.color = withAlpha(Color.WHITE, (alpha * 0.75f).toInt())
+        canvas.drawCircle(cx - r * 0.34f, cy - r * 0.36f, r * 0.20f, fill)
+
+        // leaf
+        fill.color = withAlpha(leaf, alpha)
+        canvas.save()
+        canvas.rotate(-24f, cx, cy - r)
+        canvas.drawOval(RectF(cx - r * 0.10f, cy - r * 1.34f, cx + r * 0.62f, cy - r * 0.96f), fill)
+        canvas.restore()
+        stroke.shader = null
+        stroke.strokeWidth = 6f * unit * s
+        stroke.color = withAlpha(0xFF6B3B1F.toInt(), alpha)
+        canvas.drawLine(cx, cy - r * 0.94f, cx, cy - r * 1.20f, stroke)
+
+        // which hand, when the fruit asks for one
+        val hand = when (obstacle.kind) {
+            ObstacleKind.FRUIT_LEFT -> "IZQ"
+            ObstacleKind.FRUIT_RIGHT -> "DER"
+            else -> null
+        }
+        if (hand != null && s > 0.35f) {
+            textPaint.textSize = 44f * unit * s
+            textPaint.color = withAlpha(Color.WHITE, alpha)
+            canvas.drawText(hand, cx, cy + 16f * unit * s, textPaint)
+        }
+    }
+
+    /** The one you must let pass: black, spiky, with a lit fuse and a red warning ring. */
+    private fun drawBomb(canvas: Canvas, pos: FloatArray, s: Float, alpha: Int, now: Long) {
+        val r = 96f * unit * s
+        val cx = pos[0]
+        val cy = pos[1]
+        val pulse = 0.5f + 0.5f * sin(now / 170.0).toFloat()
+
+        stroke.shader = null
+        stroke.strokeWidth = (5f + 5f * pulse) * unit * s
+        stroke.color = withAlpha(COLOR_MISS, (alpha * (0.45f + 0.4f * pulse)).toInt())
+        canvas.drawCircle(cx, cy, r * 1.5f, stroke)
+
+        fill.shader = null
+        fill.color = withAlpha(0xFF0B0B14.toInt(), alpha)
+        canvas.drawCircle(cx, cy, r, fill)
+        stroke.strokeWidth = 5f * unit * s
+        stroke.color = withAlpha(0xFF6E6E86.toInt(), alpha)
+        canvas.drawCircle(cx, cy, r, stroke)
+        fill.color = withAlpha(0xFF3A3A55.toInt(), alpha)
+        canvas.drawCircle(cx - r * 0.32f, cy - r * 0.34f, r * 0.20f, fill)
+
+        // fuse and spark
+        stroke.strokeWidth = 7f * unit * s
+        stroke.color = withAlpha(0xFF8A6A3A.toInt(), alpha)
+        canvas.drawLine(cx + r * 0.4f, cy - r * 0.85f, cx + r * 0.75f, cy - r * 1.35f, stroke)
+        fill.color = withAlpha(0xFFFFE24A.toInt(), alpha)
+        canvas.drawCircle(cx + r * 0.75f, cy - r * 1.35f, (10f + 7f * pulse) * unit * s, fill)
+        fill.color = withAlpha(0xFFFF7A2A.toInt(), (alpha * 0.6f).toInt())
+        canvas.drawCircle(cx + r * 0.75f, cy - r * 1.35f, (20f + 12f * pulse) * unit * s, fill)
+    }
+
+    /** The bonus: a spinning five-pointed star you catch with both hands. */
+    private fun drawStar(canvas: Canvas, pos: FloatArray, s: Float, alpha: Int, now: Long) {
+        val r = 92f * unit * s
+        val cx = pos[0]
+        val cy = pos[1] + sin(now / 320.0).toFloat() * 10f * unit * s
+        val spin = (now % 3600L) / 10f
+
+        fill.shader = null
+        fill.color = withAlpha(0xFFFFE24A.toInt(), (alpha * 0.28f).toInt())
+        canvas.drawCircle(cx, cy, r * 1.7f, fill)
+
+        val path = Path()
+        for (i in 0 until 10) {
+            val radius = if (i % 2 == 0) r else r * 0.44f
+            val angle = Math.toRadians((spin + i * 36.0 - 90.0))
+            val px = cx + (cos(angle) * radius).toFloat()
+            val py = cy + (sin(angle) * radius).toFloat()
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close()
+        fill.color = withAlpha(0xFFFFE24A.toInt(), alpha)
+        canvas.drawPath(path, fill)
+        stroke.shader = null
+        stroke.strokeWidth = 5f * unit * s
+        stroke.color = withAlpha(Color.WHITE, alpha)
+        canvas.drawPath(path, stroke)
     }
 
     private fun glowRect(
@@ -744,6 +952,13 @@ class GameView(context: Context) : View(context) {
             fill.color = withAlpha(p.color, (255 * p.life.coerceIn(0f, 1f)).toInt())
             canvas.drawCircle(p.x, p.y, p.size, fill)
         }
+        textPaint.textAlign = Paint.Align.CENTER
+        for (p in popups) {
+            val a = p.life.coerceIn(0f, 1f)
+            textPaint.textSize = (48f + 18f * (1f - a)) * unit
+            textPaint.color = withAlpha(p.color, (255 * a).toInt())
+            canvas.drawText(p.text, p.x, p.y, textPaint)
+        }
     }
 
     // ---------------------------------------------------------------- HUD
@@ -770,6 +985,15 @@ class GameView(context: Context) : View(context) {
                 margin + 190f * unit,
                 textPaint,
             )
+            // How far the multiplier is from its ceiling, so the streak feels like it is going
+            // somewhere instead of being just a number.
+            val barW = 320f * unit
+            val filled = ((engine.multiplier - 1f) / 4f).coerceIn(0f, 1f)
+            fill.shader = null
+            fill.color = 0x33FFFFFF
+            canvas.drawRoundRect(RectF(margin, margin + 212f * unit, margin + barW, margin + 228f * unit), 8f * unit, 8f * unit, fill)
+            fill.color = COLOR_PERFECT
+            canvas.drawRoundRect(RectF(margin, margin + 212f * unit, margin + barW * filled, margin + 228f * unit), 8f * unit, 8f * unit, fill)
         }
 
         // lives
@@ -854,6 +1078,22 @@ class GameView(context: Context) : View(context) {
         textPaint.textSize = 26f * unit
         textPaint.color = 0xCCFFFFFF.toInt()
         canvas.drawText(statusLine(), left, top - 14f * unit, textPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+    }
+
+    /** Studio mark, plus whatever short note the remote just triggered. */
+    private fun drawBrand(canvas: Canvas, now: Long) {
+        textPaint.textAlign = Paint.Align.RIGHT
+        textPaint.textSize = 26f * unit
+        textPaint.color = 0x66FFFFFF
+        canvas.drawText("by sanacompany", width - 40f * unit, height - 34f * unit, textPaint)
+
+        val shown = note
+        if (shown != null && now - noteAtMs < 1_600L) {
+            textPaint.textSize = 30f * unit
+            textPaint.color = withAlpha(0xFFFFE24A.toInt(), (255 * (1f - (now - noteAtMs) / 1600f)).toInt())
+            canvas.drawText(shown, width - 40f * unit, height - 76f * unit, textPaint)
+        }
         textPaint.textAlign = Paint.Align.CENTER
     }
 
@@ -1036,22 +1276,24 @@ class GameView(context: Context) : View(context) {
         canvas.drawText(if (demoMode) "MODO DEMO" else "¡LISTO!", vpX, height * 0.25f, textPaint)
 
         val lines = listOf(
-            "SALTÁ la barra de abajo",
-            "AGACHATE cuando venga la viga",
-            "MOVETE al costado que dice la flecha",
-            "PIÑA a la caja verde",
-            "UN PIE cuando pase el láser",
+            0xFFFF2E88.toInt() to "SALTÁ la barra de abajo",
+            0xFF22E7FF.toInt() to "AGACHATE cuando venga la viga",
+            0xFFFFB020.toInt() to "MOVETE al costado que dice la flecha",
+            0xFF7CFF4A.toInt() to "PIÑA a la fruta · con la mano que te pide",
+            0xFFFF3B3B.toInt() to "NO le pegues a la bomba, dejala pasar",
+            0xFFFFE24A.toInt() to "MANOS ARRIBA para agarrar la estrella",
+            0xFFFF9BE0.toInt() to "UN PIE cuando pase el láser",
         )
-        textPaint.textSize = 40f * unit
-        var y = height * 0.36f
-        for (line in lines) {
-            textPaint.color = 0xDDFFFFFF.toInt()
+        textPaint.textSize = 36f * unit
+        var y = height * 0.33f
+        for ((color, line) in lines) {
+            textPaint.color = color
             canvas.drawText(line, vpX, y, textPaint)
-            y += 58f * unit
+            y += 50f * unit
         }
 
         val pulse = 0.5f + 0.5f * sin(now / 320.0).toFloat()
-        textPaint.textSize = 46f * unit
+        textPaint.textSize = 42f * unit
         textPaint.color = withAlpha(0xFFFFE24A.toInt(), (150 + 105 * pulse).toInt())
         canvas.drawText(
             if (demoMode) "Arrancando…" else "Levantá las dos manos (o apretá OK) para arrancar",

@@ -75,15 +75,18 @@ data class Hello(
 @SerialName("pose")
 data class PoseMsg(
     val ts: Long,
-    /** 33 * (x, y, visibility). See [PoseCodec]. */
+    /** (x, y, visibility) per point. See [PoseCodec]. */
     val lm: List<Float>,
+    /** Which landmarks [lm] carries. Null means all 33, in order. */
+    val idx: List<Int>? = null,
     val st: StateBlob? = null,
 ) : Msg {
-    fun snapshot(): PoseSnapshot = PoseCodec.unpack(ts, lm)
+    fun snapshot(): PoseSnapshot =
+        if (idx == null) PoseCodec.unpack(ts, lm) else PoseCodec.unpackSparse(ts, lm, idx)
 
     companion object {
         fun of(snap: PoseSnapshot, body: BodyState): PoseMsg =
-            PoseMsg(snap.timestampMs, PoseCodec.pack(snap), StateBlob.of(body))
+            PoseMsg(snap.timestampMs, PoseCodec.pack(snap), st = StateBlob.of(body))
     }
 }
 

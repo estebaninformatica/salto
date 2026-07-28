@@ -1,5 +1,118 @@
 [
   {
+    "id": "frutas",
+    "title": "FRUTAS Y BOMBAS",
+    "author": "sanacompany",
+    "youtubeId": null,
+    "durationMs": 47500,
+    "bpm": 105,
+    "cues": [
+      {
+        "atMs": 3500,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 5200,
+        "kind": "FRUIT_LEFT",
+        "note": "mano izquierda"
+      },
+      {
+        "atMs": 6900,
+        "kind": "FRUIT_RIGHT",
+        "note": "mano derecha"
+      },
+      {
+        "atMs": 8600,
+        "kind": "BOMB",
+        "note": "dejala pasar"
+      },
+      {
+        "atMs": 10700,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 12400,
+        "kind": "STAR",
+        "note": "manos arriba"
+      },
+      {
+        "atMs": 14500,
+        "kind": "FRUIT_RIGHT",
+        "note": "mano derecha"
+      },
+      {
+        "atMs": 16200,
+        "kind": "FRUIT_LEFT",
+        "note": "mano izquierda"
+      },
+      {
+        "atMs": 17900,
+        "kind": "BOMB",
+        "note": "dejala pasar"
+      },
+      {
+        "atMs": 20000,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 21700,
+        "kind": "LOW_BAR"
+      },
+      {
+        "atMs": 23800,
+        "kind": "FRUIT_LEFT",
+        "note": "mano izquierda"
+      },
+      {
+        "atMs": 25500,
+        "kind": "FRUIT_RIGHT",
+        "note": "mano derecha"
+      },
+      {
+        "atMs": 27200,
+        "kind": "STAR",
+        "note": "manos arriba"
+      },
+      {
+        "atMs": 29300,
+        "kind": "BOMB",
+        "note": "dejala pasar"
+      },
+      {
+        "atMs": 31400,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 33100,
+        "kind": "HIGH_BAR"
+      },
+      {
+        "atMs": 35200,
+        "kind": "FRUIT_RIGHT",
+        "note": "mano derecha"
+      },
+      {
+        "atMs": 36900,
+        "kind": "FRUIT_LEFT",
+        "note": "mano izquierda"
+      },
+      {
+        "atMs": 38600,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 40300,
+        "kind": "BOMB",
+        "note": "dejala pasar"
+      },
+      {
+        "atMs": 42400,
+        "kind": "STAR",
+        "note": "manos arriba"
+      }
+    ]
+  },
+  {
     "id": "boxeo-basico",
     "title": "BOXEO BÁSICO",
     "author": "Salto",
@@ -7,41 +120,159 @@
     "durationMs": 62000,
     "bpm": 100,
     "cues": [
-      { "atMs": 4000, "kind": "CRATE", "note": "jab derecha" },
-      { "atMs": 5200, "kind": "CRATE", "note": "jab izquierda" },
-      { "atMs": 6800, "kind": "HIGH_BAR", "note": "esquivá agachándote" },
-      { "atMs": 8400, "kind": "CRATE", "note": "cruzado" },
-      { "atMs": 10000, "kind": "WALL_RIGHT", "note": "salí para la izquierda" },
-      { "atMs": 11600, "kind": "CRATE", "note": "jab" },
-      { "atMs": 13200, "kind": "LOW_BAR", "note": "saltito" },
-      { "atMs": 14800, "kind": "HIGH_BAR", "note": "abajo" },
-      { "atMs": 16400, "kind": "CRATE", "note": "doble piña" },
-      { "atMs": 17600, "kind": "CRATE", "note": "doble piña" },
-      { "atMs": 19200, "kind": "WALL_LEFT", "note": "salí para la derecha" },
-      { "atMs": 20800, "kind": "LOW_BAR", "note": "salto" },
-      { "atMs": 22400, "kind": "CRATE" },
-      { "atMs": 24000, "kind": "HIGH_BAR" },
-      { "atMs": 25600, "kind": "LASER", "note": "aguantá en un pie" },
-      { "atMs": 28000, "kind": "CRATE" },
-      { "atMs": 29200, "kind": "CRATE" },
-      { "atMs": 30800, "kind": "LOW_BAR" },
-      { "atMs": 32400, "kind": "WALL_RIGHT" },
-      { "atMs": 34000, "kind": "HIGH_BAR" },
-      { "atMs": 35600, "kind": "CRATE" },
-      { "atMs": 37200, "kind": "LOW_BAR" },
-      { "atMs": 38800, "kind": "WALL_LEFT" },
-      { "atMs": 40400, "kind": "LASER" },
-      { "atMs": 43000, "kind": "CRATE" },
-      { "atMs": 44200, "kind": "CRATE" },
-      { "atMs": 45400, "kind": "CRATE" },
-      { "atMs": 47000, "kind": "HIGH_BAR" },
-      { "atMs": 48600, "kind": "LOW_BAR" },
-      { "atMs": 50200, "kind": "WALL_RIGHT" },
-      { "atMs": 51800, "kind": "WALL_LEFT" },
-      { "atMs": 53400, "kind": "LOW_BAR" },
-      { "atMs": 55000, "kind": "HIGH_BAR" },
-      { "atMs": 56600, "kind": "CRATE" },
-      { "atMs": 58200, "kind": "LASER" }
+      {
+        "atMs": 4000,
+        "kind": "FRUIT",
+        "note": "jab derecha"
+      },
+      {
+        "atMs": 5200,
+        "kind": "FRUIT",
+        "note": "jab izquierda"
+      },
+      {
+        "atMs": 6800,
+        "kind": "HIGH_BAR",
+        "note": "esquivá agachándote"
+      },
+      {
+        "atMs": 8400,
+        "kind": "FRUIT",
+        "note": "cruzado"
+      },
+      {
+        "atMs": 10000,
+        "kind": "WALL_RIGHT",
+        "note": "salí para la izquierda"
+      },
+      {
+        "atMs": 11600,
+        "kind": "FRUIT",
+        "note": "jab"
+      },
+      {
+        "atMs": 13200,
+        "kind": "LOW_BAR",
+        "note": "saltito"
+      },
+      {
+        "atMs": 14800,
+        "kind": "HIGH_BAR",
+        "note": "abajo"
+      },
+      {
+        "atMs": 16400,
+        "kind": "FRUIT",
+        "note": "doble piña"
+      },
+      {
+        "atMs": 17600,
+        "kind": "FRUIT",
+        "note": "doble piña"
+      },
+      {
+        "atMs": 19200,
+        "kind": "WALL_LEFT",
+        "note": "salí para la derecha"
+      },
+      {
+        "atMs": 20800,
+        "kind": "LOW_BAR",
+        "note": "salto"
+      },
+      {
+        "atMs": 22400,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 24000,
+        "kind": "HIGH_BAR"
+      },
+      {
+        "atMs": 25600,
+        "kind": "LASER",
+        "note": "aguantá en un pie"
+      },
+      {
+        "atMs": 28000,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 29200,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 30800,
+        "kind": "LOW_BAR"
+      },
+      {
+        "atMs": 32400,
+        "kind": "WALL_RIGHT"
+      },
+      {
+        "atMs": 34000,
+        "kind": "HIGH_BAR"
+      },
+      {
+        "atMs": 35600,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 37200,
+        "kind": "LOW_BAR"
+      },
+      {
+        "atMs": 38800,
+        "kind": "WALL_LEFT"
+      },
+      {
+        "atMs": 40400,
+        "kind": "LASER"
+      },
+      {
+        "atMs": 43000,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 44200,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 45400,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 47000,
+        "kind": "HIGH_BAR"
+      },
+      {
+        "atMs": 48600,
+        "kind": "LOW_BAR"
+      },
+      {
+        "atMs": 50200,
+        "kind": "WALL_RIGHT"
+      },
+      {
+        "atMs": 51800,
+        "kind": "WALL_LEFT"
+      },
+      {
+        "atMs": 53400,
+        "kind": "LOW_BAR"
+      },
+      {
+        "atMs": 55000,
+        "kind": "HIGH_BAR"
+      },
+      {
+        "atMs": 56600,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 58200,
+        "kind": "LASER"
+      }
     ]
   },
   {
@@ -52,17 +283,50 @@
     "durationMs": 40000,
     "bpm": 84,
     "cues": [
-      { "atMs": 5000, "kind": "LOW_BAR" },
-      { "atMs": 8000, "kind": "HIGH_BAR" },
-      { "atMs": 11000, "kind": "LOW_BAR" },
-      { "atMs": 14000, "kind": "HIGH_BAR" },
-      { "atMs": 17000, "kind": "WALL_LEFT" },
-      { "atMs": 20000, "kind": "WALL_RIGHT" },
-      { "atMs": 23000, "kind": "CRATE" },
-      { "atMs": 26000, "kind": "CRATE" },
-      { "atMs": 29000, "kind": "LASER" },
-      { "atMs": 33000, "kind": "LOW_BAR" },
-      { "atMs": 36000, "kind": "HIGH_BAR" }
+      {
+        "atMs": 5000,
+        "kind": "LOW_BAR"
+      },
+      {
+        "atMs": 8000,
+        "kind": "HIGH_BAR"
+      },
+      {
+        "atMs": 11000,
+        "kind": "LOW_BAR"
+      },
+      {
+        "atMs": 14000,
+        "kind": "HIGH_BAR"
+      },
+      {
+        "atMs": 17000,
+        "kind": "WALL_LEFT"
+      },
+      {
+        "atMs": 20000,
+        "kind": "WALL_RIGHT"
+      },
+      {
+        "atMs": 23000,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 26000,
+        "kind": "FRUIT"
+      },
+      {
+        "atMs": 29000,
+        "kind": "LASER"
+      },
+      {
+        "atMs": 33000,
+        "kind": "LOW_BAR"
+      },
+      {
+        "atMs": 36000,
+        "kind": "HIGH_BAR"
+      }
     ]
   }
 ]

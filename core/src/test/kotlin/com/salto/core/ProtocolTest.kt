@@ -83,7 +83,7 @@ class ProtocolTest {
             id = "demo",
             title = "Rutina demo",
             bpm = 100,
-            pattern = listOf(ObstacleKind.LOW_BAR, ObstacleKind.HIGH_BAR, ObstacleKind.CRATE),
+            pattern = listOf(ObstacleKind.LOW_BAR, ObstacleKind.HIGH_BAR, ObstacleKind.FRUIT),
             beats = 8,
             youtubeId = "dQw4w9WgXcQ",
         )

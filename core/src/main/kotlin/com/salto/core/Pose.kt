@@ -109,6 +109,34 @@ class PoseSnapshot(
 
 /** Wire format helpers: pose frames travel as a flat float list to keep JSON small. */
 object PoseCodec {
+
+    /**
+     * The points the game actually reads: head, arms, hips, legs and feet. Eyes, ears, mouth,
+     * knuckles and heels are never looked at, and dropping them halves what a phone has to encode
+     * and push through the socket every frame.
+     */
+    val ESSENTIAL: IntArray = intArrayOf(
+        Lm.NOSE,
+        Lm.LEFT_SHOULDER, Lm.RIGHT_SHOULDER, Lm.LEFT_ELBOW, Lm.RIGHT_ELBOW, Lm.LEFT_WRIST, Lm.RIGHT_WRIST,
+        Lm.LEFT_HIP, Lm.RIGHT_HIP, Lm.LEFT_KNEE, Lm.RIGHT_KNEE, Lm.LEFT_ANKLE, Lm.RIGHT_ANKLE,
+        Lm.LEFT_FOOT_INDEX, Lm.RIGHT_FOOT_INDEX,
+    )
+
+    /** Unpacks a frame that only carries [indices] instead of all 33 points. */
+    fun unpackSparse(timestampMs: Long, packed: List<Float>, indices: List<Int>): PoseSnapshot {
+        val xy = FloatArray(Lm.COUNT * 2)
+        val vis = FloatArray(Lm.COUNT)
+        val n = minOf(indices.size, packed.size / 3)
+        for (i in 0 until n) {
+            val target = indices[i]
+            if (target !in 0 until Lm.COUNT) continue
+            xy[target * 2] = packed[i * 3]
+            xy[target * 2 + 1] = packed[i * 3 + 1]
+            vis[target] = packed[i * 3 + 2]
+        }
+        return PoseSnapshot(timestampMs, xy, vis)
+    }
+
     fun pack(s: PoseSnapshot): List<Float> {
         val out = ArrayList<Float>(Lm.COUNT * 3)
         for (i in 0 until Lm.COUNT) {

@@ -37,6 +37,7 @@ class TvActivity : Activity() {
 
     private lateinit var view: GameView
     private lateinit var sfx: Sfx
+    private lateinit var music: Music
     /**
      * Moves for the browser client are detected here: that page only sends landmarks, so the same
      * engine the native app runs on the phone runs on this side for it.
@@ -70,6 +71,7 @@ class TvActivity : Activity() {
             )
 
         sfx = Sfx(this)
+        music = Music(this)
         view = GameView(this)
         setContentView(view)
         view.requestFocus()
@@ -79,6 +81,13 @@ class TvActivity : Activity() {
         view.onSound = { sfx.play(it) }
         view.onFeedback = { sendToPhone(it) }
         view.onScreenChanged = { screen ->
+            music.play(
+                if (screen == GameView.Screen.PLAYING || screen == GameView.Screen.COUNTDOWN) {
+                    Music.Track.GAME
+                } else {
+                    Music.Track.MENU
+                },
+            )
             if (screen == GameView.Screen.OVER) {
                 prefs().edit().putInt(KEY_HIGH_SCORE, view.engine.highScore).apply()
             }
@@ -88,9 +97,20 @@ class TvActivity : Activity() {
         modes.add(ProceduralSource(seed = System.currentTimeMillis()))
         loadRoutines().forEach { modes.add(CueTrackSource(it)) }
 
+        music.play(Music.Track.MENU)
         NetLink.listen { event -> onLink(event) }
         NetLink.start(this)
         main.post(statePush)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        music.pause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        music.resume()
     }
 
     override fun onDestroy() {
@@ -102,6 +122,7 @@ class TvActivity : Activity() {
         if (isFinishing) NetLink.stop()
         jpegWorker.shutdownNow()
         sfx.release()
+        music.release()
     }
 
     // ---------------------------------------------------------------- networking
@@ -155,6 +176,7 @@ class TvActivity : Activity() {
     private fun pushState() {
         publishNetworkStatus()
         val engine = view.engine
+        music.setLevel(engine.level)
         sendToPhone(
             StateMsg(
                 screen = view.screen.name.lowercase(),
@@ -213,6 +235,11 @@ class TvActivity : Activity() {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             -> {
                 view.onConfirm()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MUTE, KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                val on = music.toggle()
+                view.flashNote(if (on) "MÚSICA ON" else "MÚSICA OFF")
                 return true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {

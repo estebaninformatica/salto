@@ -29,13 +29,18 @@ No hay servidor ni nube: los dos aparatos hablan directo por tu Wi-Fi.
    de modo: `ARCADE` (infinito, se acelera) o las rutinas (`BOXEO BÁSICO`, `CALENTAMIENTO`).
 5. Tenés 3 vidas. Cada movimiento a tiempo suma, y el combo multiplica hasta x5.
 
-| Obstáculo | Qué tenés que hacer |
+| Qué viene | Qué tenés que hacer |
 |---|---|
 | Barra rosa abajo | Saltar |
 | Viga celeste arriba | Agacharte |
 | Pared naranja con flecha | Moverte al costado que indica |
-| Caja verde | Tirarle una piña |
+| Fruta | Piña — y si dice IZQ o DER, con esa mano |
+| **Bomba** | **Nada: dejala pasar.** Si le pegás, perdés una vida |
+| Estrella | Manos arriba para agarrarla: vale el triple |
 | Láser rojo en el piso | Pararte en un pie |
+
+Tenés 4 vidas, el combo multiplica hasta x5, y el juego se acelera de a poco. Con **▲ del control**
+prendés y apagás la música.
 
 Sin celular: en la pantalla del código apretá **OK** y la tele juega sola una demo.
 
@@ -79,6 +84,7 @@ core/    Kotlin puro, sin Android: se puede testear con un reloj determinístico
   Game.kt          obstáculos, ventanas de tiempo, puntaje, vidas, niveles
   CueTrack.kt      coreografías con tiempos: el enganche para las rutinas de YouTube
   PoseSim.kt       cuerpo sintético: tests y modo demo de la tele
+  Soundtrack.kt    la música, sintetizada en código (y testeada)
   Protocol.kt      mensajes JSON entre celular y tele
 phone/   App nativa: CameraX + ML Kit Pose (modelo en el APK) + cliente WebSocket
 tv/      Servidor WebSocket + mDNS + juego en Canvas + sonidos generados en código
@@ -101,9 +107,18 @@ Decisiones que importan:
   que la corrección siga siendo la correcta.
 - **La tele le pone su propio reloj a cada movimiento que llega**: el reloj del celular no tiene
   relación con el de la tele, y en una LAN el salto son milisegundos.
-- **El tráfico es liviano**: ~10 kB/s de puntos del cuerpo (medido en un test), más el video del
-  recuadro, que va aparte como JPEG chico (220 px de lado, ~7 por segundo) y se puede tirar sin que
-  el juego se entere.
+- **El navegador manda solo los 15 puntos que el juego mira** (cabeza, brazos, cadera, piernas,
+  pies): 271 bytes por cuadro en vez de 1200. En un teléfono modesto eso es la diferencia entre que
+  el control se sienta instantáneo y que se sienta con retardo.
+- **Si el enlace se atrasa, se tiran cuadros en vez de encolarlos.** Lo que importa es el cuadro más
+  fresco, no la cola: primero se corta la miniatura de video, después los cuadros de cuerpo.
+- **Las ventanas de tiempo están hechas para una persona en un living**, no para el cuerpo sintético
+  de los tests: una cámara de celular va a 15-25 cuadros por segundo y un salto son unos pocos
+  cuadros. Además el salto se puede resolver *estando en el aire* en el momento justo, no solo con
+  el evento detectado — nadie se queda flotando por accidente.
+- **La música se sintetiza en el aparato** la primera vez (dos loops sobre los mismos acordes, uno
+  para los menús y otro para jugar, que se acelera un poco con el nivel). Cero archivos de audio en
+  el APK y se afina editando números.
 
 ## Si el celular no encuentra la tele
 
@@ -159,6 +174,8 @@ como reloj. Las rutinas de ejemplo están en `tv/src/main/assets/rutinas.json`.
 - `core`: 30 tests, incluye una prueba end-to-end que pasa un cuerpo sintético por el detector, lo
   serializa a JSON y lo juega (0 errados, ~6 de cada 10 perfectos), más una que mide el ancho de
   banda y otra que verifica la latencia de detección.
+- **Contenido y dibujo** en el emulador: frutas con la mano que corresponde, bombas que hay que
+  dejar pasar, estrellas de bonus, puntajes que saltan, barra de combo, cielo con estrellas y luna.
 - **App nativa**, emuladores Android TV 34 + celular 34: emparejado por código, streaming de cuerpo y
   de video en vivo, partida completa, fin de juego, corte y reconexión del celular, cambio de modo,
   demo sin celular.

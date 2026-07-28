@@ -36,15 +36,16 @@ class GameEngineTest {
         assertEquals(Rating.PERFECT, cleared.rating)
         assertEquals(1, engine.combo)
         assertTrue(engine.score > 0)
-        assertEquals(3, engine.lives)
+        assertEquals(GameConfig().lives, engine.lives, "clearing an obstacle must not cost a life")
     }
 
     @Test
     fun `a slightly late move still scores good`() {
         val engine = GameEngine(OneShot(ObstacleKind.LOW_BAR, 5_000L))
         engine.start(0L)
-        // 250 ms after the expected beat: past PERFECT, still inside GOOD.
-        val late = 5_000L + GameConfig().judgeOffsetMs + 250L
+        // Just past the PERFECT window, still comfortably inside GOOD.
+        val cfg = GameConfig()
+        val late = 5_000L + cfg.judgeOffsetMs + (cfg.perfectWindowMs + cfg.goodWindowMs) / 2
         var t = 0L
         while (t < late) {
             engine.tick(t); t += 16L
@@ -80,13 +81,13 @@ class GameEngineTest {
             t += 16L
         }
         assertNotNull(missed, "obstacle should have been missed")
-        assertEquals(2, engine.lives)
+        assertEquals(GameConfig().lives - 1, engine.lives)
         assertEquals(0, engine.combo)
         assertEquals(1, engine.stats.missed)
     }
 
     @Test
-    fun `three misses end the game`() {
+    fun `running out of lives ends the game`() {
         val engine = GameEngine(ProceduralSource(seed = 42L))
         engine.start(0L)
         var t = 0L
@@ -152,7 +153,7 @@ class GameEngineTest {
             durationMs = 12_000L,
             cues = listOf(
                 CueTrack.Cue(4_000L, ObstacleKind.LOW_BAR),
-                CueTrack.Cue(6_000L, ObstacleKind.CRATE),
+                CueTrack.Cue(6_000L, ObstacleKind.FRUIT),
                 CueTrack.Cue(8_000L, ObstacleKind.HIGH_BAR),
             ),
         )
@@ -172,7 +173,7 @@ class GameEngineTest {
         }
         assertEquals(listOf(4_000L, 6_000L, 8_000L), arrivals.values.toList())
         assertEquals(
-            listOf(ObstacleKind.LOW_BAR, ObstacleKind.CRATE, ObstacleKind.HIGH_BAR),
+            listOf(ObstacleKind.LOW_BAR, ObstacleKind.FRUIT, ObstacleKind.HIGH_BAR),
             arrivals.keys.toList(),
         )
         assertEquals(GamePhase.OVER, engine.phase, "the routine should finish on its own")

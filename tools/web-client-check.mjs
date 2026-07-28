@@ -12,7 +12,7 @@
  * NODE_TLS_REJECT_UNAUTHORIZED=0 below.
  */
 
-import { syntheticBody, packPose, MOVES } from '../tv/src/main/assets/web/sim-body.js';
+import { syntheticBody, packPose, ESSENTIAL, MOVES } from '../tv/src/main/assets/web/sim-body.js';
 
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
@@ -76,7 +76,7 @@ function send(obj) {
 }
 
 function shipPose(kind, amp) {
-  send({ t: 'pose', ts: Math.round(performance.now()), lm: packPose(syntheticBody(kind, amp)) });
+  send({ t: 'pose', ts: Math.round(performance.now()), lm: packPose(syntheticBody(kind, amp)), idx: ESSENTIAL });
   report.poseFrames++;
 }
 

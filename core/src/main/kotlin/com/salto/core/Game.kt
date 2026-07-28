@@ -10,30 +10,55 @@ enum class ObstacleKind(
     val accepts: Set<PlayerAction>,
     /** Big word shown on the TV. */
     val call: String,
-    /** Which lane/height it occupies, used by the renderer: 0 low, 1 high, 2 left, 3 right, 4 mid. */
-    val visual: Int,
     val unlockLevel: Int,
+    /** How often it shows up relative to the others. */
+    val weight: Int = 10,
+    /** Multiplies the points, for the rare ones worth chasing. */
+    val reward: Float = 1f,
+    /** True when the move in [accepts] is the *wrong* thing to do — a bomb, not a target. */
+    val avoid: Boolean = false,
 ) {
     /** A bar sliding along the floor: jump over it. */
-    LOW_BAR(setOf(PlayerAction.JUMP), "SALTÁ", 0, 1),
+    LOW_BAR(setOf(PlayerAction.JUMP), "SALTÁ", 1),
 
     /** A beam at head height: duck under it. */
-    HIGH_BAR(setOf(PlayerAction.DUCK), "AGACHATE", 1, 1),
+    HIGH_BAR(setOf(PlayerAction.DUCK), "AGACHATE", 1),
+
+    /** Fruit flying at your chest: smash it with either hand. */
+    FRUIT(setOf(PlayerAction.PUNCH_LEFT, PlayerAction.PUNCH_RIGHT), "¡DALE!", 2),
+
+    /** A star drifting in: grab it with both hands for a fat bonus. */
+    STAR(setOf(PlayerAction.HANDS_UP), "¡AGARRALA!", 2, weight = 4, reward = 3f),
 
     /** Wall coming down the right side: get out to the left. */
-    WALL_RIGHT(setOf(PlayerAction.DODGE_LEFT), "IZQUIERDA", 3, 2),
+    WALL_RIGHT(setOf(PlayerAction.DODGE_LEFT), "IZQUIERDA", 3),
 
     /** Wall coming down the left side: get out to the right. */
-    WALL_LEFT(setOf(PlayerAction.DODGE_RIGHT), "DERECHA", 2, 2),
+    WALL_LEFT(setOf(PlayerAction.DODGE_RIGHT), "DERECHA", 3),
 
-    /** Crate flying at your chest: punch it. */
-    CRATE(setOf(PlayerAction.PUNCH_LEFT, PlayerAction.PUNCH_RIGHT), "PIÑA", 4, 3),
+    /** Fruit on your left: that hand and no other. */
+    FRUIT_LEFT(setOf(PlayerAction.PUNCH_LEFT), "IZQUIERDA", 4, weight = 8),
+
+    /** Fruit on your right. */
+    FRUIT_RIGHT(setOf(PlayerAction.PUNCH_RIGHT), "DERECHA", 4, weight = 8),
+
+    /** Do *not* hit this one. Let it go by and you score; punch it and it costs you. */
+    BOMB(setOf(PlayerAction.PUNCH_LEFT, PlayerAction.PUNCH_RIGHT), "¡NO LE PEGUES!", 5, weight = 6, avoid = true),
 
     /** Floor laser sweep: stand on one leg. */
-    LASER(setOf(PlayerAction.ONE_LEG), "UN PIE", 0, 4);
+    LASER(setOf(PlayerAction.ONE_LEG), "UN PIE", 6);
 
-    val isHeldPose: Boolean
-        get() = this == HIGH_BAR || this == LASER || this == WALL_LEFT || this == WALL_RIGHT
+    val isPunchTarget: Boolean
+        get() = this == FRUIT || this == FRUIT_LEFT || this == FRUIT_RIGHT || this == BOMB
+
+    /**
+     * Whether simply *being* in the pose at the right moment clears it, on top of the detected
+     * move. Jumping counts: you cannot stand in mid-air by accident, and a jump the event detector
+     * missed by two frames should still clear the bar. Punch targets do not: an arm left extended
+     * would sweep every fruit on the way.
+     */
+    val clearedByPose: Boolean
+        get() = !isPunchTarget
 }
 
 enum class Rating { PERFECT, GOOD, MISS }
@@ -78,6 +103,16 @@ class ProceduralSource(seed: Long = 7L) : ObstacleSource {
 
     override val title: String get() = "ARCADE"
 
+    private fun weightedPick(pool: List<ObstacleKind>): ObstacleKind {
+        val total = pool.sumOf { it.weight }
+        var ticket = rng.nextInt(total)
+        for (kind in pool) {
+            ticket -= kind.weight
+            if (ticket < 0) return kind
+        }
+        return pool.last()
+    }
+
     override fun reset() {
         rng = Random(seed0)
         nextAtMs = Long.MIN_VALUE
@@ -89,12 +124,14 @@ class ProceduralSource(seed: Long = 7L) : ObstacleSource {
         if (nowMs < nextAtMs) return emptyList()
 
         val pool = ObstacleKind.entries.filter { it.unlockLevel <= level }
-        var kind = pool[rng.nextInt(pool.size)]
-        // Avoid the same move three times in a row; variety keeps it fun.
-        if (kind == lastKind && pool.size > 1) kind = pool[(pool.indexOf(kind) + 1 + rng.nextInt(pool.size - 1)) % pool.size]
+        var kind = weightedPick(pool)
+        // Never the same move twice in a row: variety is most of the fun.
+        if (kind == lastKind && pool.size > 1) {
+            repeat(3) { if (kind == lastKind) kind = weightedPick(pool) }
+        }
         lastKind = kind
 
-        val gap = (2100L - (level - 1) * 150L).coerceAtLeast(780L)
+        val gap = (2400L - (level - 1) * 140L).coerceAtLeast(900L)
         val jitter = (rng.nextFloat() * 0.35f - 0.1f) * gap
         nextAtMs = nowMs + gap + jitter.toLong()
         return listOf(Spawn(kind, nowMs + travelMs))
@@ -126,18 +163,23 @@ class CueTrackSource(private val track: CueTrack) : ObstacleSource {
 }
 
 data class GameConfig(
-    val lives: Int = 3,
-    val perfectWindowMs: Long = 170L,
-    val goodWindowMs: Long = 380L,
+    val lives: Int = 4,
+    /**
+     * Timing windows sized for a person in a living room, not for the synthetic body the tests
+     * drive: a phone camera runs at 15-25 fps, the browser adds its own lag, and a jump seen from
+     * three metres away is a handful of frames. Being strict here just reads as "it did not count".
+     */
+    val perfectWindowMs: Long = 260L,
+    val goodWindowMs: Long = 620L,
     /**
      * Body tracking reports a move slightly before the player finishes it (thresholds are crossed
      * on the way into the pose). Judging against `arriveMs + judgeOffsetMs` cancels that lead out
      * so a well-timed move earns a PERFECT. Measured by DetectionLatencyTest.
      */
-    val judgeOffsetMs: Long = -165L,
-    val travelMsAtLevel1: Long = 2500L,
-    val travelMsMin: Long = 1150L,
-    val pointsPerLevel: Int = 1200,
+    val judgeOffsetMs: Long = -90L,
+    val travelMsAtLevel1: Long = 2900L,
+    val travelMsMin: Long = 1400L,
+    val pointsPerLevel: Int = 1800,
     val maxLevel: Int = 9,
     val perfectPoints: Int = 200,
     val goodPoints: Int = 100,
@@ -264,17 +306,17 @@ class GameEngine(
         while (true) {
             val ev = inbox.poll() ?: break
             val target = bestTarget(ev.action, ev.timestampMs)
-            if (target == null) {
-                out.add(GameEvent.Whiff(ev.action))
-            } else {
-                resolve(target, abs(ev.timestampMs - judged(target)), nowMs, out)
+            when {
+                target == null -> out.add(GameEvent.Whiff(ev.action))
+                target.kind.avoid -> detonate(target, nowMs, out)
+                else -> resolve(target, abs(ev.timestampMs - judged(target)), nowMs, out)
             }
         }
 
         // 3. held poses (duck / lean / one leg) clear their obstacle just by being held in time
         if (body.tracked) {
             for (ob in active) {
-                if (ob.resolved || !ob.kind.isHeldPose) continue
+                if (ob.resolved || !ob.kind.clearedByPose) continue
                 val dt = abs(nowMs - judged(ob))
                 if (dt <= cfg.goodWindowMs && ob.kind.accepts.any { body.satisfies(it) }) {
                     resolve(ob, dt, nowMs, out)
@@ -286,6 +328,10 @@ class GameEngine(
         val it = active.iterator()
         while (it.hasNext()) {
             val ob = it.next()
+            if (!ob.resolved && nowMs > judged(ob) + cfg.goodWindowMs && ob.kind.avoid) {
+                // Left alone, as it should be: that is the win.
+                resolve(ob, 0L, nowMs, out)
+            }
             if (!ob.resolved && nowMs > judged(ob) + cfg.goodWindowMs) {
                 ob.rating = Rating.MISS
                 ob.resolvedMs = nowMs
@@ -350,13 +396,26 @@ class GameEngine(
         return best
     }
 
+    /** The player punched something they should have let pass. */
+    private fun detonate(ob: Obstacle, nowMs: Long, out: MutableList<GameEvent>) {
+        ob.rating = Rating.MISS
+        ob.resolvedMs = nowMs
+        combo = 0
+        lives -= 1
+        stats = stats.copy(missed = stats.missed + 1)
+        lastRating = Rating.MISS
+        lastRatingMs = nowMs
+        out.add(GameEvent.Missed(ob, lives))
+        if (lives <= 0) finish(nowMs, out)
+    }
+
     private fun resolve(ob: Obstacle, dtMs: Long, nowMs: Long, out: MutableList<GameEvent>) {
         val rating = if (dtMs <= cfg.perfectWindowMs) Rating.PERFECT else Rating.GOOD
         ob.rating = rating
         ob.resolvedMs = nowMs
         combo += 1
         val base = if (rating == Rating.PERFECT) cfg.perfectPoints else cfg.goodPoints
-        val points = (base * multiplier).toInt()
+        val points = (base * multiplier * ob.kind.reward).toInt()
         score += points
         stats = stats.copy(
             perfect = stats.perfect + if (rating == Rating.PERFECT) 1 else 0,
